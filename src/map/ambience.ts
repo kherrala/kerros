@@ -6,15 +6,7 @@
 // testable; AmbienceEngine plays it, cross-fading as the walker crosses from one space into the next.
 import type { Ambience, AmbiencePreset, Point, ProjectDocument } from '../model/types';
 import { spaceAt } from '../model/spaces';
-
-export const AMBIENCES: { id: AmbiencePreset; label: string; description: string }[] = [
-  { id: 'silent', label: 'Silent', description: 'Nothing but the walk' },
-  { id: 'office', label: 'Office', description: 'Ventilation and a faint ballast hum' },
-  { id: 'backrooms', label: 'Backrooms', description: 'Ballasts, breathing air handling, a compressor somewhere' },
-  { id: 'plant', label: 'Plant room', description: 'Machinery, close and loud' },
-  { id: 'elevator', label: 'Elevator music', description: 'Gentle electric keys and an original lounge melody' },
-  { id: 'baths', label: 'Bath music', description: 'Slow suspended chords, soft glass bells and a spacious echo' },
-];
+export { AMBIENCES } from './ambienceList';
 
 /** What a point on a floor sounds like: the space's own ambience, else the floor's, else nothing.
  *  `silent` resolves to null too, so a room can be the quiet one on a humming floor. */

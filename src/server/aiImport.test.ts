@@ -385,3 +385,98 @@ it('pauses repeated refusals and cumulative spending without starting another pr
   ).resolves.toMatchObject({ pause: { reason: 'output-budget' }, turns: 1 });
   expect(calls).toBe(1);
 });
+
+it('builds a code-first document via execute_dsl with semantic linting and reads it back via get_dsl', async () => {
+  const dsl = `
+    project "Imported Apartment" {
+      facing south
+      basemap plan
+    }
+    floor ground "Ground Floor" elevation 0m height 3.0m {
+      room living "Living Room" at (0, 0) size 6m x 5m
+      room kitchen "Kitchen" right-of living size 4m x 5m
+      door entry on living.south at 50% width 1.0m swing in
+      opening between living and kitchen width 2.8m
+      window on living.south at 20% width 1.6m
+      window on kitchen.south at 50% width 1.6m
+    }
+    expect all-reachable
+    expect lint-clean profile residential
+  `.trim();
+
+  let turn = 0;
+  let seenExecResult: Record<string, unknown> | undefined;
+  let seenGetDsl: Record<string, unknown> | undefined;
+  const firstToolText = (messages: Parameters<AiProvider['turn']>[0]['messages']) => {
+    const tr = messages.at(-1)?.content.find(c => c.type === 'tool_result');
+    const txt = tr && tr.type === 'tool_result' ? tr.content.find(c => c.type === 'text') : undefined;
+    return txt && txt.type === 'text' ? (JSON.parse(txt.text) as Record<string, unknown>) : undefined;
+  };
+  const result = await runAiPlanImport(
+    {
+      turn: async ({ messages }) => {
+        turn++;
+        if (turn === 1) return [call('describe_dsl', { topic: 'enums' })];
+        if (turn === 2) {
+          seenGetDsl = firstToolText(messages);
+          return [call('execute_dsl', { source: dsl, lintProfile: 'residential' })];
+        }
+        if (turn === 3) {
+          seenExecResult = firstToolText(messages);
+          return [call('get_dsl', {})];
+        }
+        return [{ type: 'text', text: 'Imported via DSL.' }];
+      },
+    },
+    source,
+    { rasterize: async () => '' },
+  );
+
+  expect((seenGetDsl?.enums as { exteriorPresets?: string[] } | undefined)?.exteriorPresets).toContain('limestone');
+  expect(seenExecResult).toMatchObject({ ok: true, isolatedSpaceIds: [], lint: [] });
+  expect(result.document.dsl).toEqual({ source: dsl, authoring: 'code' });
+  expect(result.document.objects.filter(o => o.kind === 'room')).toHaveLength(2);
+  expect(validateProject(result.document)).toBeTruthy();
+});
+
+it('gates visual-source execute_dsl on calibration and reports DSL diagnostics without mutating', async () => {
+  const visualSource: PlanSource = { ...source, kind: 'image' };
+  let turn = 0;
+  const replies: string[] = [];
+  const result = await runAiPlanImport(
+    {
+      turn: async ({ messages }) => {
+        if (turn > 0) replies.push(JSON.stringify(messages.at(-1)));
+        turn++;
+        if (turn === 1) {
+          // Attempt execute_dsl before calibration -> must be refused
+          return [call('execute_dsl', { source: 'floor g "G" { room a at (0,0) size 4m x 4m }' })];
+        }
+        if (turn === 2) {
+          // Calibrate and enter build phase
+          return [
+            call('set_import_notes', {
+              phase: 'build',
+              notes: 'Calibrated',
+              sourcePlan: 'Single 4x4 room',
+              calibration: { drawingLength: 400, realLengthMetres: 4, basis: '4m south wall' },
+            }),
+          ];
+        }
+        if (turn === 3) {
+          // Invalid DSL -> refused with line diagnostics, document stays empty
+          return [
+            call('execute_dsl', { source: 'floor g "G" { room a at (0,0) size 4m x 4m }\nexpect a.area >= 99m2' }),
+          ];
+        }
+        return [];
+      },
+    },
+    visualSource,
+    { rasterize: async () => '' },
+  );
+
+  expect(replies[0]).toContain('REFUSED (document unchanged): Use set_import_notes');
+  expect(replies[2]).toContain('E_EXPECT_FAILED');
+  expect(result.document.barriers).toHaveLength(0);
+});

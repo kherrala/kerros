@@ -1,0 +1,24 @@
+title = "Kerros gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "kerros-anthropic-api-key"
+description = "Anthropic API key"
+regex = '''sk-ant-[a-zA-Z0-9_-]{20,}'''
+keywords = ["sk-ant-"]
+
+[[rules]]
+id = "kerros-env-secret-assignment"
+description = "Populated Kerros API secret in env file"
+regex = '''(?i)(ANTHROPIC_API_KEY|VITE_MML_API_KEY)\s*=\s*["']?(?!your_|replace_|example|placeholder|<|\s*$)[^\s"'#]{12,}'''
+keywords = ["ANTHROPIC_API_KEY", "VITE_MML_API_KEY"]
+
+[allowlist]
+description = "Allow documentation examples and template env files"
+paths = [
+  '''^\.env\.example$''',
+  '''^docs/''',
+  '''\.test\.ts$''',
+]

@@ -1,6 +1,8 @@
 // Public data-schema facade: data schema + pure document functions; no React, no MapLibre, no browser storage.
 export type {
   ProjectDocument,
+  ProjectDsl,
+  ProjectViewDefaults,
   ProjectSummary,
   Building,
   BuildingRoof,
@@ -169,3 +171,41 @@ export {
 
 export { buildRoomNavigation } from '../model/roomNavigation';
 export type { RoomAccess, RoomNavigationGraph } from '../model/roomNavigation';
+
+export {
+  compileDsl,
+  parseDsl,
+  tokenize,
+  projectToDsl,
+  describeProject,
+  describeDsl,
+  DSL_SPEC_TOPICS,
+  lintProject,
+  exportArchitecturalSvg,
+  exportArchitecturalDxf,
+  exportArchitecturalPdf,
+  DSL_TEMPLATES,
+  DSL_REFERENCE,
+} from '../dsl';
+export type {
+  DslCompileOptions,
+  DslCompileResult,
+  DslDecompileOptions,
+  DslDiagnostic,
+  DslSeverity,
+  DslSpecTopic,
+  DslSymbolMap,
+  ArchitecturalExportOptions,
+  ArchitecturalPdfOptions,
+  PaperSize,
+  FloorDescription,
+  LintDiagnostic,
+  LintOptions,
+  LintProfile,
+  ProjectDescription,
+  SpaceDescription,
+  VerticalDescription,
+  ParsedProgram,
+  Token,
+  TokenKind,
+} from '../dsl';

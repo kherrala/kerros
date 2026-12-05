@@ -76,7 +76,7 @@ import {
   WalkController,
   type WalkPose,
 } from './walk';
-import { AmbienceEngine, ambienceAt } from './ambience';
+import type { AmbienceEngine } from './ambience';
 import { inSpace, spaceAt, spacePoint } from '../model/spaces';
 import { servedFloors } from '../model/vertical';
 import { floorIndex, undergroundView } from './underground';
@@ -492,7 +492,8 @@ export function MapCanvas(props: MapCanvasProps) {
       return;
     }
     const source = (m.getLayer('kerros-city-3d') as unknown as { source: string }).source;
-    const parcels = p.project.objects.filter(o => o.kind === 'parcel' && o.rings);
+    const areaRings = p.project.objects.flatMap(o => (o.rings?.[0] ? [o.rings[0]] : []));
+    const pts = p.project.junctions.map(j => j.position);
     const ids = cityIds.current;
     for (const b of p.project.buildings) if (b.sourceId !== undefined) ids.add(b.sourceId);
     for (const f of m.querySourceFeatures(source, { sourceLayer: fp.sourceLayer })) {
@@ -501,9 +502,19 @@ export function MapCanvas(props: MapCanvasProps) {
       const g = f.geometry;
       const ring = g.type === 'Polygon' ? g.coordinates[0] : g.type === 'MultiPolygon' ? g.coordinates[0][0] : null;
       if (!ring) continue;
-      const c = ring.reduce<Point>((s, pt) => [s[0] + pt[0] / ring.length, s[1] + pt[1] / ring.length], [0, 0]);
-      const local = toLocal(c, p.project.origin);
-      if (parcels.some(o => pointInRing(local, o.rings![0]))) ids.add(fid);
+      const lr = ring.map(pt => toLocal(pt as Point, p.project.origin));
+      let sx = 0,
+        sy = 0;
+      for (const [x, y] of lr) {
+        sx += x;
+        sy += y;
+      }
+      const c: Point = [sx / lr.length, sy / lr.length];
+      if (
+        areaRings.some(r => pointInRing(c, r) || lr.some(q => pointInRing(q, r))) ||
+        pts.some(q => pointInRing(q, lr))
+      )
+        ids.add(fid);
     }
     const next = JSON.stringify([...ids].sort());
     if (next === cityHidden.current) return;
@@ -1605,6 +1616,7 @@ export function MapCanvas(props: MapCanvasProps) {
   const walker = useRef<WalkController | null>(null);
   const rider = useRef<string | null>(null);
   const walkSound = useRef<AmbienceEngine | null>(null);
+  const ambienceMod = useRef<typeof import('./ambience') | null>(null);
   const [riding, setRiding] = useState<string | null>(null);
   const [elevatorRequest, setElevatorRequest] = useState(0);
   const [journeyMessage, setJourneyMessage] = useState('');
@@ -1614,7 +1626,11 @@ export function MapCanvas(props: MapCanvasProps) {
     walkSound.current?.set(
       id
         ? { preset: 'elevator', level: 0.5 }
-        : ambienceAt(latest.current.project, latest.current.floorId, walker.current?.position ?? [0, 0]),
+        : (ambienceMod.current?.ambienceAt(
+            latest.current.project,
+            latest.current.floorId,
+            walker.current?.position ?? [0, 0],
+          ) ?? null),
     );
   };
   /** Where the walk left the person, written by the walk's own teardown. */
@@ -1873,22 +1889,33 @@ export function MapCanvas(props: MapCanvasProps) {
     const m = map.current;
     if (!m || !props.walk) return;
     const p = latest.current;
-    // What the building sounds like from where the walker stands, synthesised as they go. Muted
-    // is remembered; the browser will not let sound start until the walker clicks or presses
-    // something, and every such gesture nudges it awake.
-    const sound = new AmbienceEngine();
-    walkSound.current = sound;
-    let muted = false;
-    try {
-      muted = localStorage.getItem(MUTED_KEY) === '1';
-    } catch {
-      /* private mode: not remembered, still mutable */
-    }
-    sound.setMuted(muted);
-    if (import.meta.env.DEV) (window as unknown as { __kerrosSound?: AmbienceEngine }).__kerrosSound = sound;
-    const wake = () => sound.resume();
+    // What the building sounds like from where the walker stands, synthesised as they go. Lazy-loaded
+    // on entering walk mode so 2D/3D viewers never pay for WebAudio synthesis up front.
+    let soundCancelled = false;
+    const wake = () => walkSound.current?.resume();
     window.addEventListener('pointerdown', wake, true);
     window.addEventListener('keydown', wake, true);
+    void import('./ambience').then(mod => {
+      if (soundCancelled) return;
+      ambienceMod.current = mod;
+      const sound = new mod.AmbienceEngine();
+      walkSound.current = sound;
+      let muted = false;
+      try {
+        muted = localStorage.getItem(MUTED_KEY) === '1';
+      } catch {
+        /* private mode: not remembered, still mutable */
+      }
+      sound.setMuted(muted);
+      if (import.meta.env.DEV) (window as unknown as { __kerrosSound?: AmbienceEngine }).__kerrosSound = sound;
+      const pos = walker.current?.position;
+      if (pos)
+        sound.set(
+          rider.current
+            ? { preset: 'elevator', level: 0.5 }
+            : mod.ambienceAt(latest.current.project, latest.current.floorId, pos),
+        );
+    });
     const controller = new WalkController({
       onPose: (pose: WalkPose) => {
         // Where you are changes every frame; what is there does not, and looking it up means a scan
@@ -1913,16 +1940,17 @@ export function MapCanvas(props: MapCanvasProps) {
         const room = fresh ? spaceAt(latest.current.project, latest.current.floorId, pose.position) : null;
         if (fresh) {
           hintAt.current = now;
-          sound.set(
+          walkSound.current?.set(
             rider.current
               ? { preset: 'elevator', level: 0.5 }
-              : ambienceAt(latest.current.project, latest.current.floorId, pose.position),
+              : (ambienceMod.current?.ambienceAt(latest.current.project, latest.current.floorId, pose.position) ??
+                  null),
           );
         }
         const next: WalkHint = fresh
           ? {
               looking: pose.looking,
-              sound: !sound.isMuted,
+              sound: !(walkSound.current?.isMuted ?? false),
               up: up?.name ?? null,
               down: down?.name ?? null,
               where: room?.name ?? '',
@@ -1969,7 +1997,8 @@ export function MapCanvas(props: MapCanvasProps) {
       // The last step is the one the marker shows.
       const final = controller.pose;
       controller.detach();
-      sound.dispose();
+      soundCancelled = true;
+      walkSound.current?.dispose();
       walkSound.current = null;
       window.removeEventListener('pointerdown', wake, true);
       window.removeEventListener('keydown', wake, true);

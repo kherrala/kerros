@@ -1,6 +1,391 @@
 import * as THREE from 'three';
 import { surfaceTextures, type SurfaceFinish } from './textures';
 
+type NaturalProfile = {
+  mode: 'course' | 'hex' | 'grid';
+  rows?: number;
+  colsExpr?: string;
+  staggerExpr?: string;
+  shiftCourse?: boolean;
+  hexFreq?: number;
+  blockLum?: number;
+  blockWarm?: number;
+  macroLum: number;
+  macroWarm: number;
+  macroRough: number;
+  wallStreak?: number;
+  baseDamp?: number;
+  grassTint?: boolean;
+};
+
+export const NATURAL_PROFILES: Record<SurfaceFinish, NaturalProfile> = {
+  stone: {
+    mode: 'course',
+    rows: 6,
+    colsExpr: '4.0 + mod(kTileRow, 3.0)',
+    staggerExpr: 'fract(kTileRow * 0.37)',
+    shiftCourse: true,
+    blockLum: 0.16,
+    blockWarm: 0.06,
+    macroLum: 0.18,
+    macroWarm: 0.08,
+    macroRough: 0.16,
+    wallStreak: 0.11,
+    baseDamp: 0.14,
+  },
+  paving: {
+    mode: 'course',
+    rows: 6,
+    colsExpr: '4.0 + mod(kTileRow, 2.0)',
+    staggerExpr: 'fract(kTileRow * 0.43)',
+    shiftCourse: true,
+    blockLum: 0.14,
+    blockWarm: 0.055,
+    macroLum: 0.2,
+    macroWarm: 0.09,
+    macroRough: 0.18,
+  },
+  brick: {
+    mode: 'course',
+    rows: 14,
+    colsExpr: '7.0',
+    staggerExpr: 'mod(kTileRow, 2.0) * 0.5',
+    shiftCourse: true,
+    blockLum: 0.15,
+    blockWarm: 0.07,
+    macroLum: 0.15,
+    macroWarm: 0.06,
+    macroRough: 0.14,
+    wallStreak: 0.09,
+    baseDamp: 0.12,
+  },
+  oak: {
+    mode: 'course',
+    rows: 12,
+    colsExpr: '1.0',
+    staggerExpr: 'fract(kTileRow * 0.37)',
+    shiftCourse: true,
+    blockLum: 0.11,
+    blockWarm: 0.05,
+    macroLum: 0.1,
+    macroWarm: 0.045,
+    macroRough: 0.14,
+  },
+  timber: {
+    mode: 'course',
+    rows: 12,
+    colsExpr: '1.0',
+    staggerExpr: 'fract(kTileRow * 0.37)',
+    shiftCourse: true,
+    blockLum: 0.14,
+    blockWarm: 0.06,
+    macroLum: 0.16,
+    macroWarm: 0.07,
+    macroRough: 0.16,
+    wallStreak: 0.07,
+    baseDamp: 0.1,
+  },
+  roof: {
+    mode: 'course',
+    rows: 12,
+    colsExpr: '9.0',
+    staggerExpr: '0.0',
+    shiftCourse: false,
+    blockLum: 0.13,
+    blockWarm: 0.045,
+    macroLum: 0.18,
+    macroWarm: 0.07,
+    macroRough: 0.18,
+    wallStreak: 0.08,
+  },
+  grass: {
+    mode: 'hex',
+    hexFreq: 1.15,
+    macroLum: 0.24,
+    macroWarm: 0.13,
+    macroRough: 0.12,
+    grassTint: true,
+  },
+  plaster: {
+    mode: 'hex',
+    hexFreq: 0.85,
+    macroLum: 0.065,
+    macroWarm: 0.025,
+    macroRough: 0.09,
+    wallStreak: 0.045,
+    baseDamp: 0.05,
+  },
+  carpet: {
+    mode: 'hex',
+    hexFreq: 1.1,
+    macroLum: 0.11,
+    macroWarm: 0.03,
+    macroRough: 0.08,
+  },
+  terrazzo: {
+    mode: 'hex',
+    hexFreq: 0.9,
+    macroLum: 0.08,
+    macroWarm: 0.03,
+    macroRough: 0.12,
+  },
+  tile: {
+    mode: 'grid',
+    rows: 6,
+    colsExpr: '4.0',
+    staggerExpr: '0.0',
+    blockLum: 0.04,
+    blockWarm: 0.015,
+    macroLum: 0.04,
+    macroWarm: 0.015,
+    macroRough: 0.08,
+  },
+  ceiling: {
+    mode: 'grid',
+    rows: 4,
+    colsExpr: '4.0',
+    staggerExpr: '0.0',
+    blockLum: 0.035,
+    blockWarm: 0.01,
+    macroLum: 0.04,
+    macroWarm: 0.01,
+    macroRough: 0.06,
+  },
+  wallpaper: {
+    mode: 'grid',
+    macroLum: 0.045,
+    macroWarm: 0.02,
+    macroRough: 0.07,
+  },
+  veneer: {
+    mode: 'grid',
+    macroLum: 0.05,
+    macroWarm: 0.025,
+    macroRough: 0.08,
+  },
+};
+
+const GLSL_NOISE_HELPERS = /* glsl */ `
+varying vec3 vKerrosWorldPos;
+varying vec3 vKerrosWorldNormal;
+float kHash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+vec2 kHash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+float kHash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float kNoise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(
+      mix(kHash13(i + vec3(0.0, 0.0, 0.0)), kHash13(i + vec3(1.0, 0.0, 0.0)), f.x),
+      mix(kHash13(i + vec3(0.0, 1.0, 0.0)), kHash13(i + vec3(1.0, 1.0, 0.0)), f.x),
+      f.y
+    ),
+    mix(
+      mix(kHash13(i + vec3(0.0, 0.0, 1.0)), kHash13(i + vec3(1.0, 0.0, 1.0)), f.x),
+      mix(kHash13(i + vec3(0.0, 1.0, 1.0)), kHash13(i + vec3(1.0, 1.0, 1.0)), f.x),
+      f.y
+    ),
+    f.z
+  );
+}
+float kFbm3(vec3 p) {
+  return kNoise3(p) * 0.54 + kNoise3(p * 2.17 + vec3(11.3, 4.7, 7.1)) * 0.30 + kNoise3(p * 4.73 + vec3(23.1, 17.9, 3.3)) * 0.16;
+}
+`;
+
+const GLSL_HEX_HELPER = /* glsl */ `
+void kHex(vec2 uv, float freq, out vec2 o1, out vec2 o2, out vec2 o3, out vec3 w) {
+  vec2 g = vec2(uv.x - uv.y * 0.57735027, uv.y * 1.15470054) * freq;
+  vec2 i = floor(g);
+  vec2 f = fract(g);
+  vec2 i1 = i, i2, i3 = i + vec2(1.0, 1.0);
+  if (f.x > f.y) {
+    i2 = i + vec2(1.0, 0.0);
+    w = vec3(1.0 - f.x, f.x - f.y, f.y);
+  } else {
+    i2 = i + vec2(0.0, 1.0);
+    w = vec3(1.0 - f.y, f.y - f.x, f.x);
+  }
+  w = pow(max(w, vec3(0.0001)), vec3(3.5));
+  w /= (w.x + w.y + w.z);
+  o1 = kHash22(i1);
+  o2 = kHash22(i2);
+  o3 = kHash22(i3);
+}
+vec4 kSampleHex(sampler2D tex, vec2 uv, vec2 dx, vec2 dy, vec2 o1, vec2 o2, vec2 o3, vec3 w) {
+  return textureGrad(tex, uv + o1, dx, dy) * w.x
+       + textureGrad(tex, uv + o2, dx, dy) * w.y
+       + textureGrad(tex, uv + o3, dx, dy) * w.z;
+}
+`;
+
+/** Patch a standard material so large surfaces never show repeating texture grids:
+ *  - organic finishes (`grass`, `plaster`, `carpet`, `terrazzo`) use 3-tap simplex-triangle
+ *    stochastic UV bombing via `textureGrad`
+ *  - coursed finishes (`stone`, `paving`, `brick`, `oak`, `timber`, `roof`) apply per-course
+ *    non-repeating horizontal UV offsets and exact per-block mineral/tone hashes
+ *  - every finish gains aperiodic 3D world-space macro weathering, vertical rain streaks on walls,
+ *    and subtle macro roughness variation. */
+export function applyNaturalSurface(material: THREE.MeshStandardMaterial, kind: SurfaceFinish) {
+  const p = NATURAL_PROFILES[kind];
+  const f = (n: number) => n.toFixed(4);
+  material.customProgramCacheKey = () => `kerros-nat-v1-${kind}`;
+  material.onBeforeCompile = shader => {
+    shader.vertexShader =
+      'varying vec3 vKerrosWorldPos;\nvarying vec3 vKerrosWorldNormal;\n' +
+      shader.vertexShader.replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        {
+          vec4 kWp = vec4( transformed, 1.0 );
+          #ifdef USE_BATCHING
+            kWp = batchingMatrix * kWp;
+          #endif
+          #ifdef USE_INSTANCING
+            kWp = instanceMatrix * kWp;
+          #endif
+          kWp = modelMatrix * kWp;
+          vKerrosWorldPos = kWp.xyz;
+          vec3 kWn = objectNormal;
+          #ifdef USE_BATCHING
+            kWn = mat3( batchingMatrix ) * kWn;
+          #endif
+          #ifdef USE_INSTANCING
+            kWn = mat3( instanceMatrix ) * kWn;
+          #endif
+          vKerrosWorldNormal = normalize( mat3( modelMatrix ) * kWn );
+        }`,
+      );
+
+    const uvSetup =
+      p.mode === 'hex'
+        ? `vec2 kO1, kO2, kO3; vec3 kHexW;
+           kHex(vMapUv, ${f(p.hexFreq ?? 1)}, kO1, kO2, kO3, kHexW);
+           vec4 sampledDiffuseColor = kSampleHex(map, vMapUv, kDdx, kDdy, kO1, kO2, kO3, kHexW);`
+        : p.mode === 'course' && p.shiftCourse
+          ? `float kCourse = floor(vMapUv.y * ${f(p.rows!)});
+             vec2 kSampleUv = vec2(vMapUv.x + kHash12(vec2(kCourse, 19.37)), vMapUv.y);
+             vec4 sampledDiffuseColor = textureGrad(map, kSampleUv, kDdx, kDdy);`
+          : `vec2 kSampleUv = vMapUv;
+             vec4 sampledDiffuseColor = texture2D(map, kSampleUv);`;
+
+    const blockMod =
+      p.rows && p.colsExpr && p.blockLum
+        ? `float kCourseId = floor(vMapUv.y * ${f(p.rows)});
+           float kTileRow = mod(kCourseId, ${f(p.rows)});
+           float kCols = ${p.colsExpr};
+           float kBlockId = floor(kSampleUv.x * kCols + ${p.staggerExpr ?? '0.0'});
+           vec2 kBlockKey = vec2(kBlockId, kCourseId);
+           float kBlkL = (kHash12(kBlockKey + vec2(3.1, 7.7)) - 0.5) * ${f(p.blockLum)};
+           float kBlkW = (kHash12(kBlockKey * 1.7 + vec2(13.4, 2.9)) - 0.5) * ${f(p.blockWarm ?? 0)};
+           kBlockRough = (kHash12(kBlockKey * 2.3 + vec2(5.2, 11.1)) - 0.5) * 0.09;`
+        : `float kBlkL = 0.0; float kBlkW = 0.0;`;
+
+    const streakExpr = p.wallStreak
+      ? kind === 'roof'
+        ? `(kNoise3(vec3(vKerrosWorldPos.xy * 0.32, vKerrosWorldPos.z * 0.18)) - 0.5) * ${f(p.wallStreak)}`
+        : `(kNoise3(vec3(vKerrosWorldPos.xy * 0.52, vKerrosWorldPos.z * 0.075)) - 0.5) * kIsWall * ${f(p.wallStreak)}`
+      : '0.0';
+
+    const dampExpr = p.baseDamp
+      ? `smoothstep(2.0 + (kMacro - 0.5) * 1.4, -0.2, vKerrosWorldPos.z) * kIsWall * ${f(p.baseDamp)}`
+      : '0.0';
+
+    const tintExpr = p.grassTint
+      ? `vec3 kTint = vec3(1.0 + kWarm * 1.15, 1.0 + kWarm * 0.15, 1.0 - kWarm * 1.25);`
+      : `vec3 kTint = vec3(1.0 + kWarm, 1.0 + kWarm * 0.35, 1.0 - kWarm * 0.75);`;
+
+    const roughSample =
+      p.mode === 'hex'
+        ? `vec4 texelRoughness = kSampleHex(roughnessMap, vRoughnessMapUv, kDdx, kDdy, kO1, kO2, kO3, kHexW);`
+        : p.mode === 'course' && p.shiftCourse
+          ? `vec4 texelRoughness = textureGrad(roughnessMap, kSampleUv, kDdx, kDdy);`
+          : `vec4 texelRoughness = texture2D(roughnessMap, vRoughnessMapUv);`;
+
+    const normalSample =
+      p.mode === 'hex'
+        ? `vec3 mapN = kSampleHex(normalMap, vNormalMapUv, kDdx, kDdy, kO1, kO2, kO3, kHexW).xyz * 2.0 - 1.0;`
+        : p.mode === 'course' && p.shiftCourse
+          ? `vec3 mapN = textureGrad(normalMap, kSampleUv, kDdx, kDdy).xyz * 2.0 - 1.0;`
+          : `vec3 mapN = texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0;`;
+
+    shader.fragmentShader =
+      GLSL_NOISE_HELPERS +
+      (p.mode === 'hex' ? GLSL_HEX_HELPER : '') +
+      shader.fragmentShader
+        .replace(
+          '#include <map_fragment>',
+          `float kMacro = kFbm3(vKerrosWorldPos * 0.085);
+           float kMacroWarmN = kFbm3(vKerrosWorldPos * 0.065 + vec3(41.2, 17.6, 9.4));
+           float kBlockRough = 0.0;
+           #ifdef USE_MAP
+             vec2 kDdx = dFdx(vMapUv);
+             vec2 kDdy = dFdy(vMapUv);
+             ${uvSetup}
+             #ifdef DECODE_VIDEO_TEXTURE
+               sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
+             #endif
+             float kIsWall = 1.0 - abs(normalize(vKerrosWorldNormal).z);
+             ${blockMod}
+             float kStreak = ${streakExpr};
+             float kDamp = ${dampExpr};
+             float kLum = 1.0 + (kMacro - 0.5) * ${f(p.macroLum)} + kBlkL + kStreak - kDamp;
+             float kWarm = (kMacroWarmN - 0.5) * ${f(p.macroWarm)} + kBlkW;
+             ${tintExpr}
+             sampledDiffuseColor.rgb *= kTint * clamp(kLum, 0.72, 1.24);
+             diffuseColor *= sampledDiffuseColor;
+           #endif`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `float roughnessFactor = roughness;
+           #ifdef USE_ROUGHNESSMAP
+             #ifdef USE_MAP
+               ${roughSample}
+             #else
+               vec4 texelRoughness = texture2D( roughnessMap, vRoughnessMapUv );
+             #endif
+             roughnessFactor *= clamp(texelRoughness.g + (kMacro - 0.5) * ${f(p.macroRough)} + kBlockRough, 0.14, 0.99);
+           #endif`,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#ifdef USE_NORMALMAP_TANGENTSPACE
+             #ifdef USE_MAP
+               ${normalSample}
+             #else
+               vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+             #endif
+             mapN.xy *= normalScale;
+             normal = normalize( tbn * mapN );
+           #else
+             #include <normal_fragment_maps>
+           #endif`,
+        );
+  };
+}
+
+/** Clone a standard material while preserving its custom shader hooks (`Material.clone` drops them). */
+export function cloneMaterial(base: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const copy = base.clone();
+  copy.onBeforeCompile = base.onBeforeCompile;
+  copy.customProgramCacheKey = base.customProgramCacheKey;
+  return copy;
+}
+
 /** Small deterministic, metre-scaled textures keep exported projects independent of CDNs. */
 export class MaterialLibrary {
   private materials = new Map<string, THREE.MeshStandardMaterial>();
@@ -48,7 +433,7 @@ export class MaterialLibrary {
       // its fissured face and gains the emission on top — a lit ceiling is still a ceiling, and a
       // flat glowing plane overhead is the one surface a room cannot have.
       const material = finish
-        ? this.get(finish, color).clone()
+        ? cloneMaterial(this.get(finish, color))
         : new THREE.MeshStandardMaterial({ color, roughness: 0.9, side: THREE.DoubleSide });
       material.emissive = new THREE.Color(tint);
       material.emissiveIntensity = strength;
@@ -70,7 +455,7 @@ export class MaterialLibrary {
   polished(base: THREE.MeshStandardMaterial, roughness = 0.5): THREE.MeshStandardMaterial {
     const key = `polished:${base.uuid}:${roughness}`;
     if (!this.materials.has(key)) {
-      const material = base.clone();
+      const material = cloneMaterial(base);
       material.roughness = roughness;
       material.userData.shared = true;
       this.materials.set(key, material);
@@ -83,7 +468,7 @@ export class MaterialLibrary {
   shaded(base: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
     const key = `shaded:${base.uuid}`;
     if (!this.materials.has(key)) {
-      const material = base.clone();
+      const material = cloneMaterial(base);
       material.vertexColors = true;
       material.userData.shared = true;
       this.materials.set(key, material);
@@ -130,28 +515,36 @@ export class MaterialLibrary {
       this.finishes.set(kind, maps);
       this.textures.push(...maps);
     }
-    const [map, bumpMap, roughnessMap] = maps;
+    const [map, normalMap, roughnessMap] = maps;
+    const ns =
+      kind === 'stone'
+        ? 1.15
+        : kind === 'brick'
+          ? 1.2
+          : kind === 'roof'
+            ? 1.1
+            : kind === 'paving'
+              ? 1.0
+              : kind === 'grass'
+                ? 0.9
+                : kind === 'oak' || kind === 'timber'
+                  ? 0.75
+                  : kind === 'tile' || kind === 'ceiling'
+                    ? 0.65
+                    : kind === 'plaster' || kind === 'veneer'
+                      ? 0.35
+                      : 0.6;
     const material = new THREE.MeshStandardMaterial({
       color,
       map,
-      bumpMap,
+      normalMap,
+      normalScale: new THREE.Vector2(ns, ns),
       roughnessMap,
-      bumpScale:
-        kind === 'veneer'
-          ? 0.0004
-          : kind === 'brick'
-            ? 0.018
-            : kind === 'roof'
-              ? 0.026
-              : kind === 'grass'
-                ? 0.025
-                : kind === 'tile'
-                  ? 0.001
-                  : 0.006,
       roughness: 1,
-      metalness: kind === 'roof' ? 0.48 : 0,
+      metalness: kind === 'roof' ? 0.36 : 0,
       side: THREE.DoubleSide,
     });
+    applyNaturalSurface(material, kind);
     material.userData.shared = true;
     material.userData.finish = kind;
     this.materials.set(key, material);

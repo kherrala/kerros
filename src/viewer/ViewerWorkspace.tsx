@@ -37,9 +37,17 @@ export default function ViewerWorkspace(props: FloorViewerProps) {
   const [ownFloor, setOwnFloor] = useState(() => openingFloorId(project));
   const [ownSelected, setOwnSelected] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const [ownMode, setOwnMode] = useState<ViewerMode>('2d');
+  const vd = project.viewDefaults;
+  const [ownMode, setOwnMode] = useState<ViewerMode>(() => vd?.mode ?? '2d');
   const [ownStack, setOwnStack] = useState(false);
-  const [ownDisplay, setOwnDisplay] = useState(DISPLAY);
+  const [ownDisplay, setOwnDisplay] = useState<ViewerDisplayOptions>(() => ({
+    showLabels: vd?.showLabels ?? DISPLAY.showLabels,
+    showPlan: vd?.showPlan ?? DISPLAY.showPlan,
+    coverage: vd?.coverage ?? DISPLAY.coverage,
+    excavation: vd?.excavation ?? DISPLAY.excavation,
+    cityBuildings: vd?.cityBuildings ?? DISPLAY.cityBuildings,
+    cadastre: vd?.cadastre ?? DISPLAY.cadastre,
+  }));
   const [ownAvatar, setOwnAvatar] = useState<WalkAvatar | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [graph, setGraph] = useState(false);

@@ -8,6 +8,7 @@ import { validateProject, type ProjectDocument } from '../src/schema';
 import { readImportCheckpoint, readImportBudget, type ImportCheckpoint, type ImportBudget } from '../src/import/checkpoint';
 import { readImportBrief, type ImportBrief } from '../src/import/brief';
 import { readImportInstruction, type ImportInstruction } from '../src/import/instructions';
+import { LiveBridgeRelay } from './bridge';
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export interface ImportJob {
@@ -40,7 +41,9 @@ const json = (res: ServerResponse, status: number, body: object) => {
 export function createAiImportServer({ configured, worker, preview, maxUploadBytes = MAX_UPLOAD_BYTES, deadlineMs = 15 * 60_000 }: ServerOptions) {
   let busy = false;
   let active: { id: string; pending: ImportInstruction[]; received: Map<string, string>; receive?: (instruction: ImportInstruction) => void } | undefined;
-  return createServer(async (req, res) => {
+  const bridge = new LiveBridgeRelay();
+  const server = createServer(async (req, res) => {
+    if (await bridge.handle(req, res)) return;
     const path = req.url?.split('?')[0];
     const isPreview = path === '/api/ai-import/preview';
     const instructionJob = path?.match(/^\/api\/ai-import\/([a-zA-Z0-9_-]{1,100})\/instructions$/)?.[1];
@@ -191,4 +194,6 @@ export function createAiImportServer({ configured, worker, preview, maxUploadByt
       busy = false;
     }
   });
+  server.on('close', () => bridge.closeAll());
+  return server;
 }

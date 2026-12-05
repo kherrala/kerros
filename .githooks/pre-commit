@@ -1,0 +1,20 @@
+#!/usr/bin/env sh
+set -eu
+
+# 1. Always enforce forbidden env/key files and built-in secret patterns (zero external deps).
+node scripts/check-secrets.mjs
+
+# 2. Run gitleaks on staged changes when installed.
+if command -v gitleaks >/dev/null 2>&1; then
+  if gitleaks git --help >/dev/null 2>&1; then
+    gitleaks git --staged --redact --verbose --config .gitleaks.toml
+  else
+    gitleaks protect --staged --redact --verbose --config .gitleaks.toml
+  fi
+elif [ "${KERROS_REQUIRE_GITLEAKS:-0}" = "1" ]; then
+  echo "[pre-commit] gitleaks is required (KERROS_REQUIRE_GITLEAKS=1) but not installed." >&2
+  echo "Install it with: brew install gitleaks" >&2
+  exit 1
+else
+  echo "[pre-commit] Note: gitleaks not installed (built-in secret guard passed). Install for full scanning: brew install gitleaks" >&2
+fi

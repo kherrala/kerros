@@ -32,7 +32,7 @@ import { statusLabel, statusTone } from '../adapters/status';
 import { EntityIcon } from './Icons';
 import { Choice, Field, Toggle } from './controls';
 import { DEFAULT_LIGHT, kelvinColor, LAMPS, lampFor } from '../map/lighting';
-import { AMBIENCES } from '../map/ambience';
+import { AMBIENCES } from '../map/ambienceList';
 
 export interface InspectorProps {
   project: ProjectDocument;

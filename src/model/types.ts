@@ -360,6 +360,22 @@ export interface NavEdge {
   objectId?: string;
   weight?: number;
 }
+export interface ProjectDsl {
+  source: string;
+  authoring?: 'code' | 'hybrid';
+}
+/** Project-specific viewer & display defaults (honoured by editor & viewer unless overridden). */
+export interface ProjectViewDefaults {
+  basemap?: 'plan' | 'host';
+  mode?: '2d' | '3d' | 'walk';
+  cityBuildings?: boolean;
+  cadastre?: boolean;
+  showLabels?: boolean;
+  showPlan?: boolean;
+  excavation?: boolean;
+  coverage?: boolean;
+  lighting?: 'auto' | 'day' | 'evening';
+}
 export interface ProjectDocument {
   schemaVersion: 1;
   id: string;
@@ -376,6 +392,11 @@ export interface ProjectDocument {
   objects: SiteObject[];
   drawings: Drawing[];
   referenceNote?: string;
+  /** Optional Floorplan DSL source stored inside the project file alongside compiled geometry.
+   *  When `authoring` is `'code'`, the project is code-first and opens directly in Code Mode. */
+  dsl?: ProjectDsl;
+  /** Optional project-specific default viewer/map display flags (e.g. disabling 3D city buildings). */
+  viewDefaults?: ProjectViewDefaults;
   /** The floor a viewer should open on — the document's own front door, so a project that is really
    *  about its offices does not always land on the street. `null` means the outdoor site; omit it
    *  entirely to let the viewer pick (ground floor, else the lowest). Hosts can still override per

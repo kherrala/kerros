@@ -6,16 +6,18 @@ import type { ProjectDocument } from '../model/types';
 
 /** Display preferences survive switching between the map, graph, viewer and editor. */
 export function useMapDisplay(project: ProjectDocument, hostBasemap?: BasemapConfig, initialView?: ViewState) {
-  const [coverage, setCoverage] = useState(false),
-    [showLabels, setShowLabels] = useState(true),
-    [basemapMode, setBasemapMode] = useState<'plan' | 'host'>(
-      hostBasemap && initialView?.basemap !== 'plan' ? 'host' : 'plan',
-    ),
+  const vd = project.viewDefaults;
+  const [coverage, setCoverage] = useState(() => vd?.coverage ?? false),
+    [showLabels, setShowLabels] = useState(() => vd?.showLabels ?? true),
+    [basemapMode, setBasemapMode] = useState<'plan' | 'host'>(() => {
+      const pref = initialView?.basemap ?? vd?.basemap;
+      return hostBasemap && pref !== 'plan' ? 'host' : 'plan';
+    }),
     [settings, setSettings] = useState(false),
-    [showPlan, setShowPlan] = useState(true),
+    [showPlan, setShowPlan] = useState(() => vd?.showPlan ?? true),
     // The sun follows the clock and the place by default; 'day' and 'evening' pin it, for a
     // screenshot or for looking at a building under a light it will not see for six months.
-    [lighting, setLighting] = useState<'auto' | 'day' | 'evening'>('auto'),
+    [lighting, setLighting] = useState<'auto' | 'day' | 'evening'>(() => vd?.lighting ?? 'auto'),
     // Re-read every ten minutes. The sun turns 15° an hour, so that is a couple of degrees — under
     // the width of the sun itself — and it means a plan left open through the afternoon dims and
     // reddens and eventually lights its own windows, without a frame of work spent on it.
@@ -23,9 +25,25 @@ export function useMapDisplay(project: ProjectDocument, hostBasemap?: BasemapCon
     // A soil section explains a basement, and a single cellar does not need explaining: the floor
     // selector already says how far down it is, and the block is bigger than the house. Below two
     // storeys of depth it is scenery in the way; below twenty it is the whole story.
-    [excavation, setExcavation] = useState(() => project.floors.filter(f => f.elevation < 0).length > 1),
-    [cityBuildings, setCityBuildings] = useState(true),
-    [cadastre, setCadastre] = useState(true);
+    [excavation, setExcavation] = useState(
+      () => vd?.excavation ?? project.floors.filter(f => f.elevation < 0).length > 1,
+    ),
+    [cityBuildings, setCityBuildings] = useState(() => vd?.cityBuildings ?? true),
+    [cadastre, setCadastre] = useState(() => vd?.cadastre ?? true);
+  // Apply project-level viewer defaults whenever a newly compiled DSL or switched project updates them.
+  const vdSig = JSON.stringify(vd ?? null);
+  useEffect(() => {
+    const next = project.viewDefaults;
+    if (!next) return;
+    if (next.basemap !== undefined) setBasemapMode(hostBasemap && next.basemap !== 'plan' ? 'host' : 'plan');
+    if (next.cityBuildings !== undefined) setCityBuildings(next.cityBuildings);
+    if (next.cadastre !== undefined) setCadastre(next.cadastre);
+    if (next.showLabels !== undefined) setShowLabels(next.showLabels);
+    if (next.showPlan !== undefined) setShowPlan(next.showPlan);
+    if (next.excavation !== undefined) setExcavation(next.excavation);
+    if (next.coverage !== undefined) setCoverage(next.coverage);
+    if (next.lighting !== undefined) setLighting(next.lighting);
+  }, [project.id, vdSig, hostBasemap]);
   // Where the sun stands over THIS building, now. The origin is a lng/lat, so the model knows the
   // latitude it is drawn at and the longitude that sets its clock — a Helsinki plan is lit by a
   // Helsinki sun, low and from the south, rather than by a fixed studio lamp.

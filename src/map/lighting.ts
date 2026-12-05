@@ -16,9 +16,9 @@
 import type { InteriorLight, Point } from '../model/types';
 export type { InteriorLight } from '../model/types';
 
-/** The sun at the top of its scale, before the air takes its cut. Deliberately modest: see
- *  `sunlight` for why the beam is no longer the thing lighting the model. */
-const SUN_PEAK = 2.3;
+/** The sun at the top of its scale, before the air takes its cut. Strong enough to carve real
+ *  sunlit vs. shadowed contrast across exterior facades and normal-mapped masonry. */
+const SUN_PEAK = 3.2;
 
 /** What a fully lit FLOOR sits at, all sources together, held across the day so the same storey
  *  reads the same at noon and at midnight — see `ambient`.
@@ -164,7 +164,7 @@ export const sunlight = (sun: Sun) => {
   // Held a little above the true horizon: a sun at 2° throws a shadow a hundred times the height of
   // whatever casts it, and the shadow map would spend its whole resolution on a smear across the
   // next parcel. Keep the direction, borrow a few degrees of height.
-  const altitude = Math.max(sun.altitude, sun.evening ? 4 : 7);
+  const altitude = Math.max(sun.altitude, sun.evening ? 5 : 14);
   const r = 100 * Math.cos(altitude * RAD);
   const position: [number, number, number] = [
     r * Math.sin(sun.azimuth * RAD),
@@ -278,8 +278,8 @@ export function ambient(sun: Sun, light: InteriorLight = DEFAULT_LIGHT) {
     sun.altitude,
     lerp,
   );
-  const hemisphere = lerp(0.18, 0.26, day),
-    environment = lerp(0.2, 0.28, day);
+  const hemisphere = lerp(0.28, 0.48, day),
+    environment = lerp(0.28, 0.52, day);
   // What the sky alone puts on a level surface: the beam foreshortened by its own angle, plus the
   // two diffuse terms. This is the number the ceiling has to make up.
   const daylight =
@@ -287,8 +287,8 @@ export function ambient(sun: Sun, light: InteriorLight = DEFAULT_LIGHT) {
   const lit = Math.max(0, Math.min(1, light.level));
   return {
     /** Hemisphere sky and ground colours, and its strength: the outdoor half. */
-    sky: blend('#8ea7cf', '#c7ddf5', day),
-    ground: blend('#3f3a48', '#b9ac94', day),
+    sky: blend('#7e9cc8', '#bdd8f7', day),
+    ground: blend('#383440', '#8f8472', day),
     hemisphere,
     /** The image-based environment, for specular life on glass and metal. */
     environment,

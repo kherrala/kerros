@@ -734,7 +734,9 @@ export class SceneLayer implements CustomLayerInterface {
     const face = interiorFace && splitWallFace(geometry, interiorFace.map(p => this.xy(p)) as [Point, Point]);
     if (face) {
       const plaster = this.materials.get('plaster', '#eceae5');
-      this.batch.add(face, ao && !ghost ? this.materials.shaded(plaster) : plaster, id, outdoor);
+      // Interior wall lining sits on the INSIDE layer so indoor ceiling lights illuminate the room,
+      // while the exterior facade shell stays on OUTSIDE under real sun, sky, and cast shadows.
+      this.batch.add(face, ao && !ghost ? this.materials.shaded(plaster) : plaster, id, false);
     }
     this.batch.add(geometry, ao && !ghost ? this.materials.shaded(surfaceMaterial) : surfaceMaterial, id, outdoor);
   }
@@ -792,13 +794,25 @@ export class SceneLayer implements CustomLayerInterface {
     for (const o of project.objects) {
       const fl = levels.get(o.floorId ?? '');
       if (!fl) continue;
-      if (o.kind === 'zone' && o.rings) this.surface(o.rings, fl.elevation + LIFT, SLAB, '#c8c5bd', o.id);
+      if (o.kind === 'zone' && o.rings)
+        this.surface(o.rings, fl.elevation + LIFT, SLAB, '#c8c5bd', o.id, undefined, false, false, undefined, true);
       if (o.kind === 'window' && o.barrierId && exterior.has(o.barrierId)) this.opening(project, o, fl.elevation);
     }
     for (const p of wallPieces(project, null, true))
       if (levels.has(p.floorId ?? '') && exterior.has(p.id)) {
         const finish = finishes.get(p.id)!;
-        this.surface([p.ring], p.base + wallBase(p.floorId), p.height - p.base, finish.color, p.id, finish.material);
+        this.surface(
+          [p.ring],
+          p.base + wallBase(p.floorId),
+          p.height - p.base,
+          finish.color,
+          p.id,
+          finish.material,
+          false,
+          p.base < 0.01,
+          undefined,
+          true,
+        );
       }
   }
   private opening(project: ProjectDocument, o: SiteObject, z: number) {
@@ -2223,8 +2237,9 @@ export class SceneLayer implements CustomLayerInterface {
         // over a door, say — has no junction to darken and would just get a dirty smear.
         p.base < 0.01,
         undefined,
-        // A fence or a garden wall stands out of doors and is lit like the ground it stands on.
-        p.floorId === null,
+        // Exterior facades and outdoor fences sit on OUTSIDE so real sun, sky, and shadows sculpt them
+        // instead of being washed flat by indoor ceiling lights.
+        p.floorId === null || exterior.has(p.id),
         // Assign plaster to the actual inner face. A separate skin competed with brick in the
         // depth buffer, especially at oblique angles and through the long hall.
         exterior.has(p.id) && !wallGhost && finish.material && !['plaster', 'tile'].includes(finish.material)
@@ -2391,9 +2406,8 @@ export class SceneLayer implements CustomLayerInterface {
           new THREE.PlaneGeometry(size.x + reach * 2, size.y + reach * 2),
           new THREE.ShadowMaterial({
             color: evening ? '#282637' : '#3d4950',
-            // A weak sun casts a weak shadow. Held at a fixed darkness, a midwinter noon threw a
-            // shadow as black as midsummer's across a city it was barely lighting.
-            opacity: evening ? 0.34 : 0.1 + 0.2 * air.day,
+            // A weak sun casts a weak shadow, but daylight shadows still ground buildings cleanly.
+            opacity: evening ? 0.34 : 0.16 + 0.22 * air.day,
             depthWrite: false,
           }),
         );

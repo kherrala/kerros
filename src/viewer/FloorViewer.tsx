@@ -10,7 +10,7 @@ import type { Route } from '../model/navigation';
 import type { WalkAvatar } from '../map/walk';
 import type { ReactNode } from 'react';
 import { MapCanvas } from '../map/MapCanvas';
-import { sunAt } from '../map/lighting';
+import { FIXED, sunAt } from '../map/lighting';
 import { useKerrosTheme } from '../theme';
 
 const NO_ASSETS: AssetRepository = { get: async () => undefined, put: async () => {}, delete: async () => {} };
@@ -113,8 +113,11 @@ function FloorCanvas(props: FloorViewerProps) {
   // Controlled-when-provided: `!== undefined` (never ??) — controlled null means the outdoor site / no selection.
   const floorId = props.floorId !== undefined ? props.floorId : internalFloor;
   const selected = props.selected !== undefined ? props.selected : internalSelected;
-  const walk = props.viewMode ? props.viewMode === 'walk' : (props.walk ?? false);
-  const threeD = props.viewMode ? props.viewMode !== '2d' : props.threeD || walk || false;
+  const vd = project.viewDefaults;
+  const walk = props.viewMode ? props.viewMode === 'walk' : (props.walk ?? vd?.mode === 'walk');
+  const threeD = props.viewMode
+    ? props.viewMode !== '2d'
+    : (props.threeD ?? (vd?.mode ? vd.mode !== '2d' : false)) || walk;
   const changeFloor = (id: string | null) => {
     if (props.floorId === undefined) setInternalFloor(id);
     props.onFloorChange?.(id);
@@ -164,7 +167,13 @@ function FloorCanvas(props: FloorViewerProps) {
     const tock = window.setInterval(() => setMinute(Date.now()), 600000);
     return () => window.clearInterval(tock);
   }, []);
-  const sun = useMemo(() => sunAt([project.origin[0], project.origin[1]], minute), [project.origin, minute]);
+  const sun = useMemo(
+    () =>
+      vd?.lighting && vd.lighting !== 'auto'
+        ? FIXED[vd.lighting]
+        : sunAt([project.origin[0], project.origin[1]], minute),
+    [project.origin, minute, vd?.lighting],
+  );
   return (
     <div className={`kerros-root kerros-surface ${props.dark ? 'dark' : ''}`}>
       <MapCanvas
@@ -190,15 +199,15 @@ function FloorCanvas(props: FloorViewerProps) {
         onJourneyStep={props.onJourneyStep}
         onJourneyEnd={props.onJourneyEnd}
         elevators={props.elevators}
-        coverage={props.coverage ?? false}
-        showLabels={props.showLabels ?? true}
-        showPlan={props.showPlan ?? true}
+        coverage={props.coverage ?? vd?.coverage ?? false}
+        showLabels={props.showLabels ?? vd?.showLabels ?? true}
+        showPlan={props.showPlan ?? vd?.showPlan ?? true}
         sun={sun}
         dark={props.dark ?? false}
-        excavation={props.excavation}
-        cityBuildings={props.cityBuildings ?? false}
-        cadastre={props.cadastre ?? false}
-        basemap={props.basemap}
+        excavation={props.excavation ?? vd?.excavation}
+        cityBuildings={props.cityBuildings ?? vd?.cityBuildings ?? false}
+        cadastre={props.cadastre ?? vd?.cadastre ?? false}
+        basemap={vd?.basemap === 'plan' ? undefined : props.basemap}
         assets={props.assets ?? NO_ASSETS}
         statuses={statuses}
         onClick={(_, id) => select(id)}

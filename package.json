@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
+    "check:secrets": "node scripts/check-secrets.mjs",
     "api": "vite-node server/index.ts",
+    "mcp": "vite-node server/mcpCli.ts",
     "test:server": "vitest run --config server/vitest.config.ts",
     "test:raster": "KERROS_NATIVE_ANALYSIS_TESTS=1 vitest run --config server/vitest.config.ts scripts/plan-import/raster.test.ts",
     "test:raster:docker": "sh scripts/plan-import/test-raster.sh",

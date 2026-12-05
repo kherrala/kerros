@@ -23,12 +23,13 @@ test('generates, renders, walks, and restores the office sample', async ({ page 
     }),
   );
   await page.goto('/app.html');
+  await page.getByRole('button', { name: 'Backrooms generator options' }).click();
   const preview = page.getByRole('img', { name: /Generated office plan/ });
   const original = await preview.getAttribute('aria-label');
   await page.getByRole('textbox', { name: 'Office layout seed' }).fill('playwright-offices');
   await expect(preview).not.toHaveAttribute('aria-label', original!);
   await page.screenshot({ path: testInfo.outputPath('office-generator.png') });
-  await page.getByRole('button', { name: 'Open offices', exact: true }).click();
+  await page.getByRole('button', { name: 'Generate & open', exact: true }).click();
   await expect(page.locator('.map-wrap')).toHaveAttribute('data-frame', 'ready');
   await page.waitForFunction(() => {
     const map = (window as any).__kerrosMap;

@@ -47,6 +47,7 @@ const CHUNKS: ReadonlyArray<readonly [marker: string, chunk: string]> = [
   ['/src/map/journey', 'map-journey'],
   ['/src/map/bathMusic', 'room-music'],
   ['/src/map/', 'map'],
+  ['/src/dsl/', 'dsl'],
   ['/src/model/', 'model'],
   ['/src/schema/', 'model'],
   ['/src/adapters/', 'adapters'],
@@ -102,6 +103,11 @@ export default defineConfig({
   server: {
     proxy: {
       '/api/ai-import': {
+        target: process.env.KERROS_API_PROXY_TARGET || 'http://127.0.0.1:3001',
+        timeout: 0,
+        proxyTimeout: 0,
+      },
+      '/api/bridge': {
         target: process.env.KERROS_API_PROXY_TARGET || 'http://127.0.0.1:3001',
         timeout: 0,
         proxyTimeout: 0,

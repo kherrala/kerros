@@ -255,7 +255,7 @@ export function makeFixture(
   group.rotation.z = Math.atan2(along[1] - y, along[0] - x);
   const w = o.width,
     d = o.depth,
-    h = o.height,
+    h = o.height > 0.05 ? o.height : o.model === 'tree' ? 6.2 : o.model === 'shrub' ? 1.15 : 1.0,
     paint = o.material
       ? materials.get(o.material, o.color ?? '#f2f3ef')
       : materials.solid(o.color ?? '#ddd7c8', o.model === 'car' ? 0.3 : 0.72),
@@ -341,9 +341,9 @@ export function makeFixture(
       cylinder(
         group,
         new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(0.12, 0, h * 0.73),
-        0.085,
-        materials.get('plaster', '#dedbd0'),
+        new THREE.Vector3(0.1, 0, h * 0.68),
+        Math.max(0.13, Math.min(0.28, w * 0.065)),
+        materials.get('timber', '#6b513a'),
       );
     for (let i = 0; i < 9; i++) {
       const leaf = materials.shaded(

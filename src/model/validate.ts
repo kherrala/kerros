@@ -275,6 +275,26 @@ export function validateProject(value: unknown): ProjectDocument {
     fail('an ambience names a preset that does not exist, or a level outside 0..1.');
   if (p.initialFloorId !== undefined && p.initialFloorId !== null && !p.floors.some(f => f.id === p.initialFloorId))
     fail('initialFloorId names a floor that does not exist.');
+  if (
+    p.dsl !== undefined &&
+    (!object(p.dsl) ||
+      typeof p.dsl.source !== 'string' ||
+      (p.dsl.authoring !== undefined && p.dsl.authoring !== 'code' && p.dsl.authoring !== 'hybrid'))
+  )
+    fail('invalid DSL source block.');
+  if (p.viewDefaults !== undefined) {
+    const v = p.viewDefaults;
+    if (
+      !object(v) ||
+      (v.basemap !== undefined && !['plan', 'host'].includes(v.basemap as string)) ||
+      (v.mode !== undefined && !['2d', '3d', 'walk'].includes(v.mode as string)) ||
+      (v.lighting !== undefined && !['auto', 'day', 'evening'].includes(v.lighting as string)) ||
+      ['cityBuildings', 'cadastre', 'showLabels', 'showPlan', 'excavation', 'coverage'].some(
+        k => v[k] !== undefined && typeof v[k] !== 'boolean',
+      )
+    )
+      fail('invalid viewDefaults.');
+  }
   if (p.buildings.some(b => b.exteriorPreset !== undefined && !Object.hasOwn(EXTERIOR_PRESETS, b.exteriorPreset)))
     fail('unknown exterior preset.');
   for (const e of [...p.junctions, ...p.barriers, ...p.objects, ...p.drawings])

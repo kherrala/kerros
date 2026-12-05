@@ -152,4 +152,6 @@ export interface SitePlannerProps {
   /** Render host-specific controls for a selected bound object (return null to show none). Keeps command/simulation vocabulary out of the library. */
   renderStatusPanel?: (ctx: StatusPanelContext) => ReactNode;
   elevators?: ElevatorControls;
+  /** Optional initial state for Live Code Mode and the local MCP bridge. */
+  initialCode?: { open?: boolean; source?: string; bridge?: boolean };
 }

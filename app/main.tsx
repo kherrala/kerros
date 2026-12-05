@@ -3,12 +3,15 @@ import { createRoot } from 'react-dom/client';
 import {
   ArrowRight,
   Building2,
+  Castle,
   CircleAlert,
+  Code2,
   Copy,
   Eye,
   Layers3,
   Moon,
   Plus,
+  Radio,
   Sun,
   Trash2,
   UploadCloud,
@@ -26,14 +29,14 @@ import {
   type SitePlannerProps,
 } from '@kerros/editor/host';
 import type { BackroomsOptions } from './demo/backrooms';
-import { BACKROOMS_ID, currentDemoId, DEMO_IDS, SILO_ID, STOCKMANN_ID } from './demo/ids';
+import { BACKROOMS_ID, CASTLE_ID, currentDemoId, DEMO_IDS, SILO_ID, STOCKMANN_ID } from './demo/ids';
 import { migrateStockmann } from './demo/migrate';
 import { BackroomsCard } from './BackroomsCard';
 import { useLiftController } from './LiftPanel';
 // The generators are dynamic: between them they build several thousand objects' worth of code, and
 // the page they would sit in mostly shows a picker. `newProject` is the one thing the picker itself
 // needs, so it keeps its own tiny module.
-import { newProject } from './demo/blank';
+import { cachedBrowserOrigin, detectBrowserOrigin, newProject } from './demo/blank';
 import { mmlBasemap } from './mmlBasemap';
 import { createAiImportAdapter, createPdfDrawingAdapter } from './aiImport';
 import type { ImportProjection } from '@kerros/editor/host';
@@ -66,6 +69,7 @@ async function builtIn(id: string | null) {
   if (id === STOCKMANN_ID) return (await import('./demo/demo')).createDemo();
   if (id === SILO_ID) return (await import('./demo/silo')).createSilo();
   if (id === BACKROOMS_ID) return (await import('./demo/backrooms')).createBackrooms();
+  if (id === CASTLE_ID) return (await import('./demo/castle')).createCastle();
   return null;
 }
 
@@ -143,7 +147,178 @@ function Home() {
     project: ProjectDocument;
     readOnly: boolean;
     view?: ViewLink & { mode?: 'view' | 'edit' | 'live' };
+    initialCode?: { open?: boolean; source?: string; bridge?: boolean };
   } | null>(null);
+  const [mcpListening, setMcpListening] = useState(false);
+  const gpsOriginRef = useRef<[number, number] | null>(cachedBrowserOrigin());
+  // Quietly refresh cached GPS if geolocation permission is already granted (never prompts unprompted).
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.permissions) return;
+    navigator.permissions
+      .query({ name: 'geolocation' })
+      .then(perm => {
+        if (perm.state === 'granted') {
+          void detectBrowserOrigin(3000).then(pt => {
+            if (pt) gpsOriginRef.current = pt;
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
+  const openBlank = async (opts?: {
+    initialCode?: { open?: boolean; source?: string; bridge?: boolean };
+    threeD?: boolean;
+  }) => {
+    const pt = gpsOriginRef.current ?? (await detectBrowserOrigin(2500));
+    if (pt) gpsOriginRef.current = pt;
+    // Keep cached GPS fresh in background for subsequent opens.
+    else
+      void detectBrowserOrigin(4000).then(next => {
+        if (next) gpsOriginRef.current = next;
+      });
+    setOpen({
+      project: newProject('Untitled site', pt),
+      readOnly: false,
+      view: { mode: 'edit', ...(opts?.threeD ? { threeD: true } : {}) },
+      initialCode: opts?.initialCode,
+    });
+  };
+  const openNewCodeProject = async () => {
+    try {
+      const pt = gpsOriginRef.current ?? (await detectBrowserOrigin(2500));
+      if (pt) gpsOriginRef.current = pt;
+      const { compileDsl } = await import('../src/dsl');
+      const starter = [
+        'project "Untitled Code Plan" {',
+        ...(pt ? [`  origin (${pt[0].toFixed(5)}, ${pt[1].toFixed(5)})`] : []),
+        '  facing south',
+        '  basemap plan',
+        '}',
+        '',
+        'floor ground "Ground Floor" elevation 0m height 3.2m {',
+        '  room living "Living Room" at (0, 0) size 6m x 5m material oak',
+        '  room kitchen "Kitchen" right-of living size 4m x 5m material tile',
+        '  door entry "Main Door" on living.south at 50% width 1.0m swing in',
+        '  opening between living and kitchen width 2.8m',
+        '  window on living.south at 20% width 1.8m',
+        '  window on kitchen.south at 50% width 1.6m',
+        '}',
+        '',
+        'expect all-reachable',
+        'expect lint-clean',
+        '',
+      ].join('\n');
+      const compiled = compileDsl(starter, pt ? { defaultOrigin: pt } : undefined);
+      if (!compiled.ok) throw new Error(compiled.diagnostics[0]?.message ?? 'Could not compile starter plan.');
+      await adapters.projects.save(compiled.project);
+      setOpen({
+        project: compiled.project,
+        readOnly: false,
+        view: { mode: 'edit', threeD: true, basemap: 'plan' },
+        initialCode: { open: true, source: starter },
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  // While on the dashboard, listen to the local MCP bridge (if running) so an incoming `execute_dsl`
+  // from an AI agent immediately creates & opens the live 3D editor without manual clicks.
+  useEffect(() => {
+    if (open) {
+      setMcpListening(false);
+      return;
+    }
+    let cancelled = false;
+    let es: EventSource | null = null;
+    void fetch('/api/bridge/status')
+      .then(r => (r.ok ? r.json() : null))
+      .then(status => {
+        if (cancelled || !status) return;
+        es = new EventSource('/api/bridge/events');
+        es.addEventListener('connected', () => {
+          if (!cancelled) setMcpListening(true);
+        });
+        es.onerror = () => {
+          if (!cancelled) setMcpListening(false);
+        };
+        es.addEventListener('rpc', async event => {
+          let req: { id: string; method: string; params?: Record<string, unknown> };
+          try {
+            req = JSON.parse((event as MessageEvent<string>).data);
+          } catch {
+            return;
+          }
+          const reply = (ok: boolean, payload: { result?: unknown; error?: string }) =>
+            fetch('/api/bridge/reply', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: req.id, ok, ...payload }),
+            });
+          try {
+            if (req.method === 'execute_dsl') {
+              const source = typeof req.params?.source === 'string' ? req.params.source : '';
+              if (!source.trim()) {
+                await reply(false, { error: 'Missing non-empty DSL source.' });
+                return;
+              }
+              const { compileDsl, describeProject, lintProject } = await import('../src/dsl');
+              const gps = gpsOriginRef.current ?? (await detectBrowserOrigin(1500));
+              if (gps) gpsOriginRef.current = gps;
+              const compiled = compileDsl(source, gps ? { defaultOrigin: gps } : undefined);
+              if (!compiled.ok) {
+                await reply(false, {
+                  error: compiled.diagnostics.map(d => `L${d.line}:${d.column} [${d.code}] ${d.message}`).join('\n'),
+                });
+                return;
+              }
+              await adapters.projects.save(compiled.project);
+              await reply(true, {
+                result: {
+                  ok: true,
+                  diagnostics: compiled.diagnostics,
+                  symbols: compiled.symbols,
+                  description: describeProject(compiled.project),
+                  lint: lintProject(compiled.project),
+                },
+              });
+              es?.close();
+              if (!cancelled) {
+                const basemapPref =
+                  req.params?.basemap === 'plan' || compiled.basemap === 'plan' ? ('plan' as const) : undefined;
+                setOpen({
+                  project: compiled.project,
+                  readOnly: false,
+                  view: { mode: 'edit', threeD: true, ...(basemapPref ? { basemap: basemapPref } : {}) },
+                  initialCode: { open: true, source, bridge: true },
+                });
+              }
+              return;
+            }
+            if (req.method === 'get_scene_info') {
+              await reply(true, {
+                result: {
+                  view: { screen: 'dashboard' },
+                  note: 'Dashboard is open and ready. Call execute_dsl to create and open a live building in the 3D editor.',
+                },
+              });
+              return;
+            }
+            await reply(false, {
+              error: `Browser is currently on the dashboard. Call execute_dsl to create and open a project live, or open a project first.`,
+            });
+          } catch (e) {
+            await reply(false, { error: e instanceof Error ? e.message : String(e) });
+          }
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setMcpListening(false);
+      });
+    return () => {
+      cancelled = true;
+      es?.close();
+    };
+  }, [open, adapters.projects]);
   useEffect(() => {
     if (!open || projections) return;
     void import('./importProjections').then(m => setProjections(m.importProjections));
@@ -204,6 +379,20 @@ function Home() {
     const project = existing ?? (await import('./demo/silo')).createSilo();
     setOpen({ project, readOnly: false });
   }
+  async function openCastle() {
+    try {
+      const existing = await adapters.projects.load(CASTLE_ID).catch(() => null);
+      const project = existing ?? (await import('./demo/castle')).createCastle();
+      setOpen({
+        project,
+        readOnly: false,
+        view: { floor: project.initialFloorId, mode: 'edit', threeD: true },
+        initialCode: { open: true, source: project.dsl?.source },
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   async function openBackrooms(options: BackroomsOptions) {
     try {
       const demo = (await import('./demo/backrooms')).createBackrooms(options);
@@ -233,11 +422,31 @@ function Home() {
   }
   async function openFile(file: File) {
     try {
+      const text = await file.text();
+      if (/\.(dsl|kerros)$/i.test(file.name)) {
+        const { compileDsl } = await import('../src/dsl');
+        const gps = gpsOriginRef.current ?? (await detectBrowserOrigin(1500));
+        const compiled = compileDsl(text, gps ? { defaultOrigin: gps } : undefined);
+        if (!compiled.ok) {
+          throw new Error(compiled.diagnostics.map(d => `L${d.line}:${d.column} ${d.message}`).join(' · '));
+        }
+        await adapters.projects.save(compiled.project);
+        setOpen({
+          project: compiled.project,
+          readOnly: false,
+          view: { mode: 'edit', threeD: true, ...(compiled.basemap === 'plan' ? { basemap: 'plan' } : {}) },
+          initialCode: { open: true, source: text },
+        });
+        return;
+      }
       // Straight into the editor: you imported it to work on it, not to look at it.
+      const imported = await importProject(text, adapters.assets);
+      const codeFirst = imported.dsl?.authoring === 'code';
       setOpen({
-        project: await importProject(await file.text(), adapters.assets),
+        project: imported,
         readOnly: false,
-        view: { mode: 'edit' },
+        view: { mode: 'edit', ...(codeFirst ? { threeD: true } : {}) },
+        ...(codeFirst ? { initialCode: { open: true, source: imported.dsl?.source } } : {}),
       });
     } catch (e) {
       setError((e as Error).message);
@@ -272,7 +481,7 @@ function Home() {
       setDragging(false);
       const file = e.dataTransfer.files[0];
       if (!file) return;
-      if (!file.name.toLowerCase().endsWith('.json')) return setError('Drop a Kerros project JSON.');
+      if (!/\.(json|dsl|kerros)$/i.test(file.name)) return setError('Drop a Kerros project JSON or DSL file.');
       void openFile(file);
     },
   };
@@ -286,6 +495,7 @@ function Home() {
     const hostProps = {
       adapters,
       initialView: open.view,
+      initialCode: open.initialCode,
       onBack: back,
     } as const;
     return (
@@ -316,6 +526,18 @@ function Home() {
         </span>
         <span style={{ display: 'inline-flex', gap: 10, alignItems: 'center' }}>
           <button
+            className={`code-bridge-btn ${mcpListening ? 'connected' : ''}`}
+            title={
+              mcpListening
+                ? 'MCP bridge is listening — run execute_dsl from your AI agent to open a live building, or click to open Code Mode now'
+                : 'Open a new project in Code Mode with the MCP bridge enabled'
+            }
+            onClick={() => void openBlank({ threeD: true, initialCode: { open: true, bridge: true } })}
+          >
+            <Radio size={13} />
+            <span>{mcpListening ? 'MCP Live' : 'MCP Code'}</span>
+          </button>
+          <button
             className="icon-button"
             aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
             onClick={toggleDark}
@@ -339,6 +561,23 @@ function Home() {
           </p>
         </section>
         <div className="home-grid">
+          <button className="home-card demo" onClick={() => void openCastle()}>
+            <span className="home-card-icon">
+              <Castle size={26} />
+            </span>
+            <strong>Olavinlinna · Code-First Castle</strong>
+            <p>
+              Finland&apos;s 1475 medieval island fortress authored in Kerros DSL on its real Savonlinna footprint —
+              three 4-storey round towers with slate spires, Kuninkaansali &amp; Ritarisali, star bastions and open-air
+              courtyards over Lake Saimaa.
+            </p>
+            <span className="home-card-footer">
+              <span className="home-open">
+                Open in Code Mode
+                <ArrowRight size={15} />
+              </span>
+            </span>
+          </button>
           <BackroomsCard onOpen={openBackrooms} />
           <button className="home-card demo" onClick={() => void openSilo()}>
             <span className="home-card-icon">
@@ -371,10 +610,20 @@ function Home() {
               </span>
             </button>
           ))}
-          <button
-            className="home-card ghost"
-            onClick={() => setOpen({ project: newProject(), readOnly: false, view: { mode: 'edit' } })}
-          >
+          <button className="home-card ghost" onClick={() => void openNewCodeProject()}>
+            <span className="home-card-icon plain">
+              <Code2 size={26} />
+            </span>
+            <strong>New code-first project</strong>
+            <p>Author a declarative Floorplan DSL project whose source code is stored inside the project file.</p>
+            <span className="home-card-footer">
+              <span className="home-open">
+                Create in Code Mode
+                <ArrowRight size={15} />
+              </span>
+            </span>
+          </button>
+          <button className="home-card ghost" onClick={() => void openBlank()}>
             <span className="home-card-icon plain">
               <Plus size={26} />
             </span>
@@ -392,7 +641,7 @@ function Home() {
               <UploadCloud size={26} />
             </span>
             <strong>Open a project file</strong>
-            <p>Import a portable Kerros JSON export, including its embedded reference drawings.</p>
+            <p>Import a portable Kerros JSON export (including embedded DSL &amp; drawings) or a .dsl source file.</p>
             <span className="home-card-footer">
               <span className="home-open">
                 Browse
@@ -405,7 +654,7 @@ function Home() {
           ref={fileInput}
           type="file"
           hidden
-          accept=".json"
+          accept=".json,.dsl,.kerros"
           onChange={e => {
             const file = e.target.files?.[0];
             if (file) void openFile(file);

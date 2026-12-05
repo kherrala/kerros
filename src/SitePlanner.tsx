@@ -4,6 +4,7 @@ import {
   Bell,
   ChevronRight,
   CircleHelp,
+  Code2,
   Eye,
   Layers3,
   Maximize2,
@@ -65,7 +66,6 @@ import { transact, validateProject } from './model/validate';
 import { DrawingDock } from './planner/DrawingDock';
 import { FloorControls } from './planner/FloorControls';
 import { MapSettings } from './planner/MapSettings';
-import { PlannerHelp } from './planner/PlannerHelp';
 import { ProjectSidebar, useProjectSidebar } from './planner/ProjectSidebar';
 import { floorBand } from './planner/floors';
 import { useDrawingTools } from './planner/useDrawingTools';
@@ -76,6 +76,8 @@ import { useDarkMode, useKerrosTheme, useStrings } from './theme';
 const NavigationGraph = lazy(() =>
   import('./components/NavigationGraph').then(module => ({ default: module.NavigationGraph })),
 );
+const CodePanel = lazy(() => import('./components/CodePanel').then(module => ({ default: module.CodePanel })));
+const PlannerHelp = lazy(() => import('./planner/PlannerHelp').then(module => ({ default: module.PlannerHelp })));
 
 function download(text: string, name: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -96,6 +98,7 @@ export function SitePlanner({
   onModeChange,
   renderStatusPanel,
   elevators,
+  initialCode,
   readOnly = false,
 }: SitePlannerProps & { readOnly?: boolean }) {
   const [dark, toggleDark] = useDarkMode();
@@ -113,19 +116,24 @@ export function SitePlanner({
   // authoring experience, 'live' overlays the host's status feed on the read-only plan. The last
   // exists only when the host supplied a StatusFeed — with no feed there is nothing to monitor.
   const monitoring = !!adapters.status;
+  const codeFirst = !readOnly && initial.dsl?.authoring === 'code';
   const [mode, setMode] = useState<'view' | 'edit' | 'live'>(() => {
     const wanted = initialView?.mode;
     if (wanted === 'edit') return readOnly ? 'view' : 'edit';
     if (wanted === 'live') return monitoring ? 'live' : 'view';
     if (wanted === 'view') return 'view';
+    if (codeFirst) return 'edit';
     return readOnly && monitoring ? 'live' : 'view';
   });
   const [aiRunning, setAiRunning] = useState(false);
   const editing = mode === 'edit' && !aiRunning,
     live = mode === 'live';
-  const [threeD, setThreeD] = useState(initialView?.threeD ?? initialView?.mode !== 'edit'),
+  const [threeD, setThreeD] = useState(
+      initialView?.threeD ??
+        (initial.viewDefaults?.mode ? initial.viewDefaults.mode !== '2d' : codeFirst || initialView?.mode !== 'edit'),
+    ),
     [stack, setStack] = useState(initialView?.stack ?? false),
-    [walk, setWalk] = useState(initialView?.walk ?? false);
+    [walk, setWalk] = useState(initialView?.walk ?? initial.viewDefaults?.mode === 'walk');
   const [merge, setMerge] = useState<{ wallId: string; a: SiteObject; b: SiteObject } | null>(null);
   // The editor owns its document through history, so `project` is the *initial* document — a host's
   // in-flight-edit echoes (same id) are ignored. But swapping to a genuinely different document
@@ -138,11 +146,28 @@ export function SitePlanner({
     setSelected(null);
     setDraft([]);
     setFloorId(openingFloorId(initial));
-  }, [initial]);
+    setCodeSource(initial.dsl?.source ?? '');
+    setCodeOpen(Boolean(!readOnly && initial.dsl?.authoring === 'code'));
+    codeAppliedRef.current = initial.dsl ? initial : null;
+    setCodeDiverged(false);
+  }, [initial, readOnly]);
   const [palette, setPalette] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(initialView?.mode === 'edit' && !readOnly);
+  const [sidebarOpen, setSidebarOpen] = useState(initialView?.mode === 'edit' && !readOnly && !codeFirst);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [codeOpen, setCodeOpen] = useState(Boolean(initialCode?.open || codeFirst));
+  const [codeSource, setCodeSource] = useState(initialCode?.source ?? initial.dsl?.source ?? '');
+  const [codeDiverged, setCodeDiverged] = useState(false);
+  const [bridgeEnabled, setBridgeEnabled] = useState(Boolean(initialCode?.bridge));
+  const [bridgeStatus, setBridgeStatus] = useState<'off' | 'connecting' | 'connected' | 'error'>('off');
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
+  const codeAppliedRef = useRef<ProjectDocument | null>(initial.dsl ? initial : null);
+  const codeSourceRef = useRef(codeSource);
+  const codeDivergedRef = useRef(codeDiverged);
+  const selectedRef = useRef(selected);
+  codeSourceRef.current = codeSource;
+  codeDivergedRef.current = codeDiverged;
+  selectedRef.current = selected;
   const display = useMapDisplay(project, adapters.basemap, initialView);
   const {
     coverage,
@@ -295,19 +320,118 @@ export function SitePlanner({
     if (selected) setInspectorOpen(true);
   }, [selected]);
   const { state: saveState, flush, saveNow } = useProjectPersistence(project, adapters.projects, !readOnly, notify);
-  const applyAiProject = useCallback(
-    async (document: ProjectDocument) => {
-      const next = validateProject({ ...document, id: latestProject.current.id, updatedAt: new Date().toISOString() });
+  const applyCompiledProject = useCallback(
+    async (document: ProjectDocument, source?: string) => {
+      const prevOrigin = latestProject.current.origin;
+      const dsl = source !== undefined ? { source, authoring: 'code' as const } : document.dsl;
+      const next = validateProject({
+        ...document,
+        ...(dsl ? { dsl } : {}),
+        id: latestProject.current.id,
+        updatedAt: new Date().toISOString(),
+      });
       latestProject.current = next;
+      codeAppliedRef.current = next;
+      setCodeDiverged(false);
+      if (source !== undefined) setCodeSource(source);
       setHistory(current => ({ ...commitHistory(current, next), present: next }));
       setFloorId(current => (next.floors.some(f => f.id === current) ? current : openingFloorId(next)));
-      setSelected(null);
+      setSelected(current =>
+        current && (next.objects.some(o => o.id === current) || next.barriers.some(b => b.id === current))
+          ? current
+          : null,
+      );
       setDraft([]);
-      // Use the same ordered writer as ordinary autosave, without waiting for its debounce.
+      // Re-frame the camera whenever the DSL sets or changes the geographic origin or site bearing.
+      const originChanged =
+        Math.abs(prevOrigin[0] - next.origin[0]) > 1e-7 ||
+        Math.abs(prevOrigin[1] - next.origin[1]) > 1e-7 ||
+        Math.abs((prevOrigin[2] ?? 0) - (next.origin[2] ?? 0)) > 1e-3;
+      const m = mapRef.current;
+      if (m && originChanged) {
+        const pts: Point[] = [];
+        for (const j of next.junctions) pts.push(j.position);
+        const centerLocal: Point = pts.length
+          ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length]
+          : [0, 0];
+        const [lng, lat] = toLngLat(centerLocal, next.origin);
+        m.easeTo({ center: [lng, lat], bearing: next.origin[2] ?? 0, duration: 400 });
+      }
       await saveNow(next);
     },
     [saveNow],
   );
+  const applyAiProject = useCallback(
+    (document: ProjectDocument) => applyCompiledProject(document, document.dsl?.source),
+    [applyCompiledProject],
+  );
+  useEffect(() => {
+    if (!codeSource) return;
+    if (codeAppliedRef.current && project !== codeAppliedRef.current) {
+      setCodeDiverged(true);
+    }
+  }, [project, codeSource]);
+  useEffect(() => {
+    if (!bridgeEnabled || readOnly) {
+      setBridgeStatus('off');
+      setBridgeError(null);
+      return;
+    }
+    let cancelled = false;
+    let conn: { close: () => void } | null = null;
+    void import('./editor/bridgeClient').then(({ connectLiveBridge }) => {
+      if (cancelled) return;
+      conn = connectLiveBridge(
+        {
+          getProject: () => latestProject.current,
+          getSource: () => codeSourceRef.current,
+          isDiverged: () => codeDivergedRef.current,
+          getViewState: () => ({
+            floorId: viewRef.current.floorId,
+            viewMode: viewRef.current.walk ? 'walk' : viewRef.current.threeD ? '3d' : '2d',
+            selectedId: selectedRef.current,
+          }),
+          setViewState: opts => {
+            if (opts.floorId !== undefined) setFloorId(opts.floorId);
+            if (opts.mode) chooseMode(opts.mode);
+            if (opts.basemap) display.setBasemapMode(opts.basemap);
+            if (opts.stack !== undefined) setStack(opts.stack);
+          },
+          applyProject: applyCompiledProject,
+          captureCanvasPng: async () => {
+            const m = mapRef.current;
+            if (!m) return null;
+            return await new Promise<string | null>(resolve => {
+              let settled = false;
+              const finish = (url: string | null) => {
+                if (settled) return;
+                settled = true;
+                resolve(url);
+              };
+              const timer = window.setTimeout(() => finish(null), 1500);
+              m.once('render', () => {
+                window.clearTimeout(timer);
+                try {
+                  finish(m.getCanvas().toDataURL('image/png'));
+                } catch {
+                  finish(null);
+                }
+              });
+              m.triggerRepaint();
+            });
+          },
+        },
+        (status, err) => {
+          setBridgeStatus(status);
+          setBridgeError(err ?? null);
+        },
+      );
+    });
+    return () => {
+      cancelled = true;
+      conn?.close();
+    };
+  }, [bridgeEnabled, readOnly, applyCompiledProject]);
   const leave = async () => {
     try {
       await flush();
@@ -1072,11 +1196,27 @@ export function SitePlanner({
                 <ArrowUpFromLine size={17} />
               </button>
               <button
+                className={`icon-button ${codeOpen ? 'active-nav' : ''}`}
+                aria-label={codeOpen ? 'Hide code panel' : 'Show code panel'}
+                title="Code — Floorplan DSL & MCP"
+                onClick={() => {
+                  setPlanImportOpen(false);
+                  if (navigating) stopPlaying();
+                  setStructuring(false);
+                  setNavigating(false);
+                  setInspectorOpen(false);
+                  setCodeOpen(!codeOpen);
+                }}
+              >
+                <Code2 size={17} />
+              </button>
+              <button
                 className={`icon-button ${structuring ? 'active-nav' : ''}`}
                 aria-label={structuring ? 'Hide structure panel' : 'Show structure panel'}
                 title="Structure — zones and portals"
                 onClick={() => {
                   setPlanImportOpen(false);
+                  setCodeOpen(false);
                   setStructuring(!structuring);
                   if (!structuring) setNavigating(false);
                 }}
@@ -1089,6 +1229,7 @@ export function SitePlanner({
                 title="Navigate (G)"
                 onClick={() => {
                   setPlanImportOpen(false);
+                  setCodeOpen(false);
                   if (navigating) stopPlaying();
                   setNavigating(!navigating);
                   if (!navigating) setStructuring(false);
@@ -1103,6 +1244,7 @@ export function SitePlanner({
                 title={inspectorOpen ? 'Hide properties panel' : 'Show properties panel'}
                 onClick={() => {
                   setPlanImportOpen(false);
+                  setCodeOpen(false);
                   setStructuring(false);
                   setNavigating(false);
                   setInspectorOpen(!inspectorOpen);
@@ -1336,6 +1478,37 @@ export function SitePlanner({
               onConfirm={confirmAlignment}
               onKnownDistance={calibrate}
             />
+          ) : codeOpen ? (
+            <Suspense
+              fallback={
+                <aside className="inspector code-panel">
+                  <p className="structure-empty" role="status">
+                    Loading code editor…
+                  </p>
+                </aside>
+              }
+            >
+              <CodePanel
+                project={project}
+                floorId={floorId}
+                editing={editing}
+                source={codeSource}
+                onSourceChange={next => {
+                  setCodeDiverged(false);
+                  setCodeSource(next);
+                }}
+                diverged={codeDiverged}
+                onApplyProject={async (next, src, opts) => {
+                  await applyCompiledProject(next, src);
+                  if (opts?.basemap) display.setBasemapMode(opts.basemap);
+                }}
+                onClose={() => setCodeOpen(false)}
+                bridgeEnabled={bridgeEnabled}
+                bridgeStatus={bridgeStatus}
+                bridgeError={bridgeError}
+                onToggleBridge={!readOnly ? setBridgeEnabled : undefined}
+              />
+            </Suspense>
           ) : structuring ? (
             <StructureView
               project={project}
@@ -1606,7 +1779,11 @@ export function SitePlanner({
           </footer>
         </Modal>
       )}
-      {helpOpen && <PlannerHelp onClose={() => setHelpOpen(false)} />}
+      {helpOpen && (
+        <Suspense fallback={null}>
+          <PlannerHelp onClose={() => setHelpOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

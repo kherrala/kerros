@@ -9,8 +9,19 @@
 // The safety property the split preserves: every write the model proposes goes through
 // applyMutations, so a hallucinated script is refused with the reason and the document stays valid
 // at every point of the run — no provider can break that from outside.
-import { applyMutations, emptyProject, geoOrigin } from '../schema';
-import type { Mutation, ProjectDocument } from '../schema';
+import {
+  applyMutations,
+  compileDsl,
+  describeDsl,
+  describeProject,
+  DSL_REFERENCE,
+  DSL_SPEC_TOPICS,
+  emptyProject,
+  geoOrigin,
+  lintProject,
+  projectToDsl,
+} from '../schema';
+import type { DslSpecTopic, LintProfile, Mutation, ProjectDocument } from '../schema';
 import { documentSvg } from '../import/documentSvg';
 import { compactImportContext, estimateContextTokens, hasContextImage, withoutContextImages } from './context';
 import {
@@ -38,6 +49,8 @@ const INSPECTION_TOOLS = new Set([
   'render',
   'inspect_document',
   'render_document',
+  'get_dsl',
+  'describe_dsl',
   'analyse_source',
   'query_candidates',
   'inspect_candidate',
@@ -208,6 +221,43 @@ export const AI_IMPORT_TOOLS: AiToolSpec[] = [
     },
   },
   {
+    name: 'execute_dsl',
+    description: 'Compile Kerros DSL atomically, store code-first DSL, and return room areas, reachability and lint.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source: { type: 'string' },
+        lintProfile: { type: 'string', enum: ['standard', 'residential'] },
+      },
+      additionalProperties: false,
+      required: ['source'],
+    },
+  },
+  {
+    name: 'describe_dsl',
+    description: 'Return Kerros DSL primitives, clauses, and runtime enums.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        topic: { type: 'string', enum: [...DSL_SPEC_TOPICS] },
+      },
+      additionalProperties: false,
+      required: [],
+    },
+  },
+  {
+    name: 'get_dsl',
+    description: 'Read current document as Kerros DSL (stored source, else decompiled).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeReference: { type: 'boolean' },
+      },
+      additionalProperties: false,
+      required: [],
+    },
+  },
+  {
     name: 'apply_mutations',
     description:
       'Apply a Kerros Mutation[] to the working document, atomically: every mutation applies and the whole result passes validation, or NOTHING changes and you get the refusal reason back. Outcomes report what each step created (ids). The document persists between calls.',
@@ -340,7 +390,8 @@ Coordinates and model:
 - Barriers are physical wall/fence segments sharing junctions. Draw wall centrelines once, not both faces. Use encloseRoom on a closed network to create rooms bound to those edges. Rings of bound rooms are derived: edit boundaries, not cached rings. drawBoundary makes an unwalled opening through a collinear wall. Real gaps must remain traversable.
 - Room usable area must be >=1 m² after subtracting walls/holes. Walls must be >=0.01 m. Preserve short jambs and returns. Doors/windows bind to barrierId with offset in metres from its start. An opening of width w on wall length L requires w/2 <= offset <= L-w/2 and no overlap with other openings. Near a junction, choose the actual host subsegment; never shrink an ordinary door or enlarge the floor to silence a refusal.
 - Use inspect_document for IDs, metadata, floors and bounded object pages; never invent existing IDs. refreshPortals derives access through doors/open boundaries. Zones group spaces, with connects for vertical circulation. Ordinary navigation is derived. Floors/buildings, holes, doors, lifts, stairs, escalators, materials, lights and authored navigation all use the normal mutations.
-- select_mutation_tools lists EVERY core operation and loads the exact selected schemas for the NEXT turn. The initial apply_mutations schema covers walls and room enclosure. Select only the operations needed now (e.g. addObject/patchObject for doors); do not load the whole catalog. Each batch commits atomically through core validation. On refusal inspect the named entity, fix only that issue or report it as unresolved. Repeated small-room AND short-opening refusals suggest wrong scale or wall-face pairing.
+- Prefer execute_dsl for clean declarative floorplans (grid, relative/polygon/enclose rooms, curved arc walls, door/opening between rooms, fixtures, roofs, extends, expect checks): it compiles atomically, stores code-first DSL, and returns areas, reachability and lint warnings. Call describe_dsl({ topic }) to learn exact primitives/enums, or get_dsl({}) to edit existing DSL.
+- For CAD vector adoption use preview_candidate_edits/apply_candidate_edits; for targeted patches select_mutation_tools loads apply_mutations schemas. On refusal fix only the reported entity/line. Repeated small-room AND short-opening refusals suggest wrong scale.
 
 Source workflow:
 1. list_layers gives source kind, units and pages. analyse_source extracts cached vectors or local OpenCV/OCR without sending images. Query outline, wall and label candidates as bounded text; inspect_candidate exposes supporting evidence. Native paths are strokes/fills, not necessarily walls. Scores are heuristic, not probabilities. Use a focused floor-plan region to exclude tables, title blocks and furniture. Do not adopt every candidate. Unsupported/mixed PDF regions can use mode:raster. Reuse artifact IDs; change crops/profiles only for a concrete unresolved detail.
@@ -542,6 +593,75 @@ export async function runAiPlanImport(
           });
         return [{ type: 'text', text: JSON.stringify({ saved: true, phase, calibration }) }];
       }
+      case 'describe_dsl': {
+        const raw = typeof input.topic === 'string' ? input.topic : 'overview';
+        const topic = (DSL_SPEC_TOPICS as readonly string[]).includes(raw) ? (raw as DslSpecTopic) : 'overview';
+        return [{ type: 'text', text: JSON.stringify(describeDsl(topic)) }];
+      }
+      case 'get_dsl': {
+        const dslSource = current.dsl?.source || projectToDsl(current);
+        return [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              authoring: current.dsl?.authoring ?? 'decompiled',
+              source: dslSource,
+              ...(input.includeReference ? { reference: DSL_REFERENCE } : {}),
+            }),
+          },
+        ];
+      }
+      case 'execute_dsl': {
+        if (refusals >= limits.refusals)
+          throw new Error('Refusal limit reached; stop and check scale/fit before continuing.');
+        if (visualSource && (!calibration || !sourcePlan.trim() || phase === 'inspect'))
+          return [
+            {
+              type: 'text',
+              text: 'REFUSED (document unchanged): Use set_import_notes to record calibration and a compact geometric sourcePlan, then switch to build. Use the user template or a printed linear dimension. If no scale reference exists, ask for width or footprint area and finish. Do not infer scale from minimum room area or guessed door widths.',
+            },
+          ];
+        if (typeof input.source !== 'string' || !input.source.trim() || input.source.length > 200_000)
+          throw new Error('Supply a non-empty Kerros DSL source string (up to 200,000 characters).');
+        const compiled = compileDsl(input.source, {
+          projectId: current.id,
+          defaultOrigin: current.origin,
+          defaultDatum: current.datum,
+        });
+        if (!compiled.ok) {
+          const detail = compiled.diagnostics.map(d => `L${d.line}:${d.column} [${d.code}] ${d.message}`).join('\n');
+          options.onEvent?.({ type: 'tool', detail: `DSL refused; document unchanged: ${detail.slice(0, 240)}` });
+          return [{ type: 'text', text: `REFUSED (document unchanged): ${detail}` }];
+        }
+        current = compiled.project;
+        rendersSinceEdit = 0;
+        refusals = 0;
+        options.onDocument?.(current);
+        const profile: LintProfile | undefined =
+          input.lintProfile === 'residential' || input.lintProfile === 'standard' ? input.lintProfile : undefined;
+        const description = describeProject(current);
+        const lint = lintProject(current, profile ? { profile } : undefined);
+        return [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              ok: true,
+              summary: description.summary,
+              diagnostics: compiled.diagnostics,
+              symbols: compiled.symbols,
+              floors: description.floors.map(f => ({
+                id: f.id,
+                name: f.name,
+                elevation: f.elevation,
+                totalAreaM2: f.totalAreaM2,
+                spaces: f.spaces.map(s => ({ id: s.id, name: s.name, areaM2: s.areaM2, bounds: s.bounds })),
+              })),
+              isolatedSpaceIds: description.reachability.isolatedSpaceIds,
+              lint,
+            }),
+          },
+        ];
+      }
       case 'apply_mutations': {
         if (refusals >= limits.refusals)
           throw new Error('Refusal limit reached; stop and check scale/fit before continuing.');
@@ -591,7 +711,9 @@ export async function runAiPlanImport(
           'navEdges',
         ] as const;
         const collection = input.collection as (typeof collections)[number] | undefined;
-        if (collection === undefined)
+        if (collection === undefined) {
+          const desc = describeProject(current);
+          const lint = lintProject(current);
           return [
             {
               type: 'text',
@@ -599,12 +721,17 @@ export async function runAiPlanImport(
                 name: current.name,
                 projectRevision: projectRevision(current),
                 origin: current.origin,
+                hasDsl: Boolean(current.dsl?.source),
+                summary: desc.summary,
+                isolatedSpaceIds: desc.reachability.isolatedSpaceIds,
+                lint,
                 buildings: current.buildings,
                 floors: current.floors,
                 counts: Object.fromEntries(collections.map(key => [key, current[key]?.length ?? 0])),
               }),
             },
           ];
+        }
         if (!collections.includes(collection)) throw new Error('Unknown document collection.');
         const rows = (current[collection] ?? []).filter(
           row =>
@@ -858,7 +985,10 @@ export async function runAiPlanImport(
         const refused = content.some(
           block => block.type === 'text' && block.text.startsWith('REFUSED (document unchanged):'),
         );
-        if (refused && ['apply_mutations', 'preview_candidate_edits', 'apply_candidate_edits'].includes(use.name))
+        if (
+          refused &&
+          ['apply_mutations', 'execute_dsl', 'preview_candidate_edits', 'apply_candidate_edits'].includes(use.name)
+        )
           refusals++;
         results.push({ type: 'tool_result', toolUseId: use.id, content, ...(refused ? { isError: true } : {}) });
         options.onOperation?.({
@@ -867,7 +997,8 @@ export async function runAiPlanImport(
           durationMs: Date.now() - started,
         });
       } catch (error) {
-        if (['apply_mutations', 'preview_candidate_edits', 'apply_candidate_edits'].includes(use.name)) refusals++;
+        if (['apply_mutations', 'execute_dsl', 'preview_candidate_edits', 'apply_candidate_edits'].includes(use.name))
+          refusals++;
         lastToolReport = `${use.name}: ${error instanceof Error ? error.message : String(error)}`;
         options.onOperation?.({ ...operation, phase: 'error', durationMs: Date.now() - started });
         results.push({

@@ -10,14 +10,16 @@
 export const STOCKMANN_ID = 'stockmann';
 export const SILO_ID = 'demo-silo-5';
 export const BACKROOMS_ID = 'sample-backrooms-v9';
+export const CASTLE_ID = 'demo-castle-4';
 export const BACKROOMS_SEED = 'the-yellow-office';
 /** Every id the built-in samples answer for right now. */
-export const DEMO_IDS = [STOCKMANN_ID, SILO_ID, BACKROOMS_ID];
+export const DEMO_IDS = [STOCKMANN_ID, SILO_ID, BACKROOMS_ID, CASTLE_ID];
 
 /** Resolve only fixed sample IDs. Custom seeded plans keep their own saved identity. */
 export function currentDemoId(id: string): string | null {
   if (id === STOCKMANN_ID || /^demo-campus-\d+$/.test(id)) return STOCKMANN_ID;
   if (/^demo-silo-\d+$/.test(id)) return SILO_ID;
   if (/^sample-backrooms-v\d+$/.test(id)) return BACKROOMS_ID;
+  if (/^demo-castle-\d+$/.test(id)) return CASTLE_ID;
   return null;
 }
