@@ -10,7 +10,8 @@ export type SurfaceFinish = MaterialKind | 'roof' | 'ceiling' | 'veneer';
 // Larger tile footprints carry more varied courses/planks while macro weathering is added aperiodically
 // in world space by the material shader so large walls, courtyards, and roofs never show a repeating grid.
 const SCALE: Record<SurfaceFinish, [number, number]> = {
-  brick: [1.82, 1.12],
+  // 6 columns × 12 courses of standard 250 × 65 mm bricks + 10 mm lime mortar (260 × 75 mm modules).
+  brick: [1.56, 0.9],
   stone: [4.2, 2.2],
   plaster: [4.2, 4.2],
   timber: [3.6, 2.16],
@@ -114,20 +115,20 @@ function heightToNormalData(height: Float32Array, size: number, strength: number
 }
 
 const NORMAL_STRENGTH: Record<SurfaceFinish, number> = {
-  stone: 3.4,
-  brick: 3.6,
-  paving: 2.8,
-  roof: 3.2,
-  oak: 1.6,
-  timber: 2.1,
-  terrazzo: 1.0,
-  tile: 1.8,
-  plaster: 0.7,
-  grass: 2.4,
-  carpet: 1.5,
-  wallpaper: 0.6,
-  veneer: 0.45,
-  ceiling: 1.8,
+  stone: 2.2,
+  brick: 2.0,
+  paving: 1.9,
+  roof: 2.2,
+  oak: 1.3,
+  timber: 1.6,
+  terrazzo: 0.75,
+  tile: 1.4,
+  plaster: 0.5,
+  grass: 1.5,
+  carpet: 1.1,
+  wallpaper: 0.45,
+  veneer: 0.35,
+  ceiling: 1.3,
 };
 
 /** Separate RGB albedo, tangent-space normal, and roughness maps for tactile PBR rendering. */
@@ -152,16 +153,19 @@ export function surfaceTextures(kind: SurfaceFinish) {
         weather = field.weather[idx],
         fine = field.fine[idx];
 
-      // Neutral RGB base (multiplies the authored surface colour) + subtle per-material chromatic nuance
+      // Neutral RGB base (multiplies the authored surface colour) + ORM channels packed in roughnessMap:
+      //   R = cavity ambient occlusion (0.55..1.0), G = PBR roughness, B = face-vs-mortar mask (1 = face, 0 = joint).
       let r = 0.96,
         g = 0.96,
         b = 0.96;
-      let relief = 0.55 + (fine - 0.5) * 0.14 + (grain - 0.5) * 0.06;
+      let relief = 0.55 + (fine - 0.5) * 0.1;
       let roughness = 0.84;
+      let cavityAo = 1.0;
+      let faceMask = 1.0;
 
       if (kind === 'stone') {
         // Coursed dressed ashlar masonry (6 rows × 4/5/6 stones matching the shader's exact block grid)
-        // with bevelled stone faces, chisel micro-grain & recessed mortar AO.
+        // with smooth bevelled stone faces, chisel micro-grain & recessed mortar AO.
         const rows = 6;
         const row = Math.floor(v * rows);
         const fv = fract(v * rows);
@@ -170,54 +174,67 @@ export function surfaceTextures(kind: SurfaceFinish) {
         const cell = u * cols + stagger;
         const col = Math.floor(cell) % cols;
         const fu = fract(cell);
-        const gapU = 0.013;
-        const gapV = 0.022;
-        const wobble = (fine - 0.5) * 0.005;
+        const gapU = 0.015;
+        const gapV = 0.024;
+        const wobble = (weather - 0.5) * 0.004;
         const edgeU = Math.min(fu + wobble, 1 - fu - wobble) / gapU;
         const edgeV = Math.min(fv + wobble, 1 - fv - wobble) / gapV;
         const edge = Math.min(edgeU, edgeV);
         const face = smooth(clamp01(edge));
-        const bevel = smooth(clamp01((edge - 0.5) * 0.45));
-        // Subtle intra-tile tone; strong non-repeating per-stone & macro variation comes from the shader.
+        const bevel = smooth(clamp01((edge - 0.45) * 0.38));
         const stoneH = hash(col + row * 7, row * 13);
         const warmShift = (hash(col * 3, row * 5) - 0.5) * 0.04;
-        const lum = 0.87 + (stoneH - 0.5) * 0.08 + (weather - 0.5) * 0.05 + (fine - 0.5) * 0.09 + (grain - 0.5) * 0.035;
-        const sr = lum * (1 + warmShift);
-        const sg = lum * (1 + warmShift * 0.45);
-        const sb = lum * (1 - warmShift * 0.75);
-        const mortar = 0.56 + (grain - 0.5) * 0.06;
-        const ao = 0.86 + 0.14 * bevel;
-        r = sr * ao * face + mortar * 0.99 * (1 - face);
-        g = sg * ao * face + mortar * 0.98 * (1 - face);
-        b = sb * ao * face + mortar * 0.95 * (1 - face);
-        const pit = grain > 0.94 ? -0.1 : 0;
-        relief = 0.08 + face * (0.58 + 0.22 * bevel + (fine - 0.5) * 0.16 + pit);
-        roughness = (0.7 + weather * 0.12 + (fine - 0.5) * 0.08) * face + 0.95 * (1 - face);
+        const lum = 0.89 + (stoneH - 0.5) * 0.08 + (weather - 0.5) * 0.05 + (fine - 0.5) * 0.07 + (grain - 0.5) * 0.02;
+        r = lum * (1 + warmShift);
+        g = lum * (1 + warmShift * 0.45);
+        b = lum * (1 - warmShift * 0.75);
+        // Subtle overhang shadow along top of each bed joint
+        const bedShadow = 1 - (1 - face) * (0.28 * smooth(clamp01(1 - fv / 0.1)));
+        cavityAo = (0.72 + 0.28 * (face * (0.86 + 0.14 * bevel))) * bedShadow;
+        faceMask = face;
+        // Smooth band-limited heightfield (no single-pixel grain spikes in normal map)
+        const blockLift = (stoneH - 0.5) * 0.08;
+        relief = 0.12 + face * (0.56 + 0.22 * bevel + (weather - 0.5) * 0.09 + (fine - 0.5) * 0.06 + blockLift);
+        roughness = (0.7 + weather * 0.12 + (fine - 0.5) * 0.06) * face + 0.96 * (1 - face);
       } else if (kind === 'brick') {
-        const rows = 14;
-        const cols = 7;
+        // Authentic 250 × 65 mm European kiln-fired clay brick (12 rows × 6 cols running bond)
+        // with hand-moulded bevels, slight per-brick tilt, recessed sandy lime mortar & overhang AO.
+        const rows = 12;
+        const cols = 6;
         const row = Math.floor(v * rows);
         const stagger = (row % 2) * 0.5;
         const cell = u * cols + stagger;
         const col = Math.floor(cell) % cols;
         const fu = fract(cell),
           fv = fract(v * rows);
-        const edge = Math.min(Math.min(fu, 1 - fu) / 0.022, Math.min(fv, 1 - fv) / 0.062);
+        // Gentle hand-moulded edge irregularity (smooth low-freq wobble, zero pixel static)
+        const wobbleU = (weather - 0.5) * 0.008;
+        const wobbleV = (weather - 0.5) * 0.014;
+        const edgeU = Math.min(fu + wobbleU, 1 - fu - wobbleU) / 0.025;
+        const edgeV = Math.min(fv + wobbleV, 1 - fv - wobbleV) / 0.074;
+        const edge = Math.min(edgeU, edgeV);
         const face = smooth(clamp01(edge));
-        const bevel = smooth(clamp01((edge - 0.4) * 0.55));
-        const v1 = hash(col, row) - 0.5;
-        const v2 = hash(col * 11, row * 7) - 0.5;
-        const lum = 0.89 + v1 * 0.1 + (weather - 0.5) * 0.04 + (fine - 0.5) * 0.06;
-        const br = lum * (1 + v2 * 0.05);
-        const bg = lum * (1 - Math.abs(v2) * 0.03);
-        const bb = lum * (1 - v2 * 0.05);
-        const mortar = 0.8 + (grain - 0.5) * 0.05;
-        const ao = 0.88 + 0.12 * bevel;
-        r = br * ao * face + mortar * (1 - face);
-        g = bg * ao * face + mortar * 0.98 * (1 - face);
-        b = bb * ao * face + mortar * 0.93 * (1 - face);
-        relief = 0.1 + face * (0.62 + 0.18 * bevel + (fine - 0.5) * 0.12);
-        roughness = (0.74 + fine * 0.12) * face + 0.96 * (1 - face);
+        const bevel = smooth(clamp01((edge - 0.35) * 0.42));
+        const v1 = hash(col + row * 13, row * 7) - 0.5;
+        const v2 = hash(col * 11, row * 19) - 0.5;
+        // Subtle kiln-baked clay grain, sandy firing blotches & slightly darkened fired edges
+        const edgeBurn = (1 - bevel) * face * 0.055;
+        const clayGrain = (weather - 0.5) * 0.065 + (fine - 0.5) * 0.055 + (grain - 0.5) * 0.025;
+        const lum = 0.94 + v1 * 0.11 + clayGrain - edgeBurn;
+        r = lum * (1 + v2 * 0.05);
+        g = lum * (1 - Math.abs(v2) * 0.03);
+        b = lum * (1 - v2 * 0.06);
+        // Mortar colour is injected neutrally in the shader via faceMask (channel B) so red brick gets
+        // realistic pale grey-sand lime mortar instead of pink-red mortar. Overhang AO darkens the
+        // upper lip of each horizontal bed joint beneath the course above.
+        const topLipShadow = 1 - (1 - face) * (0.32 * smooth(clamp01(1 - fv / 0.14)));
+        cavityAo = (0.7 + 0.3 * (face * (0.88 + 0.12 * bevel))) * topLipShadow;
+        faceMask = face;
+        // Smooth, crisp hand-laid relief: subtle per-brick proudness + curved chamfered brick face
+        const proud = v1 * 0.07;
+        const pillow = Math.sin(fu * Math.PI) * Math.sin(fv * Math.PI) * 0.05;
+        relief = 0.1 + face * (0.58 + 0.2 * bevel + pillow + proud + (weather - 0.5) * 0.06 + (fine - 0.5) * 0.04);
+        roughness = (0.74 + weather * 0.12 + (fine - 0.5) * 0.06) * face + 0.97 * (1 - face);
       } else if (kind === 'paving') {
         // Dressed courtyard flagstones (6 rows × 4/5 slabs matching the shader's exact slab grid)
         const rows = 6;
@@ -228,22 +245,23 @@ export function surfaceTextures(kind: SurfaceFinish) {
         const col = Math.floor(cell) % cols;
         const fu = fract(cell),
           fv = fract(v * rows);
-        const wobble = (fine - 0.5) * 0.004;
+        const wobble = (weather - 0.5) * 0.004;
         const edge = Math.min(
-          Math.min(fu + wobble, 1 - fu - wobble) / 0.014,
-          Math.min(fv + wobble, 1 - fv - wobble) / 0.016,
+          Math.min(fu + wobble, 1 - fu - wobble) / 0.015,
+          Math.min(fv + wobble, 1 - fv - wobble) / 0.017,
         );
         const face = smooth(clamp01(edge));
-        const bevel = smooth(clamp01((edge - 0.4) * 0.5));
+        const bevel = smooth(clamp01((edge - 0.38) * 0.45));
         const s = hash(col + row * 5, row * 11) - 0.5;
         const warm = (hash(col * 7, row * 3) - 0.5) * 0.035;
-        const lum = 0.87 + s * 0.07 + (weather - 0.5) * 0.05 + (fine - 0.5) * 0.08 + (grain - 0.5) * 0.025;
-        const joint = 0.5 + (grain - 0.5) * 0.05;
-        r = lum * (1 + warm) * face + joint * 0.94 * (1 - face);
-        g = lum * (1 + warm * 0.3) * face + joint * 0.96 * (1 - face);
-        b = lum * (1 - warm * 0.7) * face + joint * 0.9 * (1 - face);
-        relief = 0.12 + face * (0.58 + 0.18 * bevel + (fine - 0.5) * 0.14);
-        roughness = (0.68 + weather * 0.12 + (fine - 0.5) * 0.06) * face + 0.95 * (1 - face);
+        const lum = 0.89 + s * 0.07 + (weather - 0.5) * 0.05 + (fine - 0.5) * 0.065 + (grain - 0.5) * 0.02;
+        r = lum * (1 + warm);
+        g = lum * (1 + warm * 0.3);
+        b = lum * (1 - warm * 0.7);
+        cavityAo = 0.68 + 0.32 * (face * (0.88 + 0.12 * bevel));
+        faceMask = face;
+        relief = 0.14 + face * (0.56 + 0.18 * bevel + (weather - 0.5) * 0.07 + (fine - 0.5) * 0.05);
+        roughness = (0.68 + weather * 0.12 + (fine - 0.5) * 0.06) * face + 0.96 * (1 - face);
       } else if (kind === 'tile') {
         const rows = 6,
           cols = 4;
@@ -251,15 +269,16 @@ export function surfaceTextures(kind: SurfaceFinish) {
           col = Math.floor(u * cols);
         const fu = fract(u * cols),
           fv = fract(v * rows);
-        const edge = Math.min(Math.min(fu, 1 - fu) / 0.014, Math.min(fv, 1 - fv) / 0.014);
+        const edge = Math.min(Math.min(fu, 1 - fu) / 0.015, Math.min(fv, 1 - fv) / 0.015);
         const face = smooth(clamp01(edge));
-        const bevel = smooth(clamp01((edge - 0.5) * 0.6));
-        const v1 = (hash(col, row) - 0.5) * 0.04;
-        const glaze = 0.96 + v1 + (weather - 0.5) * 0.02;
-        const grout = 0.54;
-        r = g = b = glaze * (0.94 + 0.06 * bevel) * face + grout * (1 - face);
-        relief = 0.15 + face * (0.62 + 0.18 * bevel + (fine - 0.5) * 0.02);
-        roughness = (0.22 + weather * 0.12) * face + 0.88 * (1 - face);
+        const bevel = smooth(clamp01((edge - 0.45) * 0.55));
+        const v1 = (hash(col, row) - 0.5) * 0.035;
+        const glaze = 0.97 + v1 + (weather - 0.5) * 0.02;
+        r = g = b = glaze;
+        cavityAo = 0.78 + 0.22 * (face * (0.94 + 0.06 * bevel));
+        faceMask = face;
+        relief = 0.18 + face * (0.6 + 0.18 * bevel + (weather - 0.5) * 0.015);
+        roughness = (0.22 + weather * 0.1) * face + 0.9 * (1 - face);
       } else if (kind === 'terrazzo') {
         const fu = fract(u * 4),
           fv = fract(v * 4);
@@ -376,8 +395,10 @@ export function surfaceTextures(kind: SurfaceFinish) {
       heights[idx] = clamp01(relief);
 
       const rough = images[2].data;
-      const rv = Math.round(clamp01(roughness) * 255);
-      rough[px] = rough[px + 1] = rough[px + 2] = rv;
+      // Channel-packed ORM texture: R = cavity AO, G = PBR roughness (read by Three.js), B = face/mortar mask
+      rough[px] = Math.round(clamp01(cavityAo) * 255);
+      rough[px + 1] = Math.round(clamp01(roughness) * 255);
+      rough[px + 2] = Math.round(clamp01(faceMask) * 255);
       rough[px + 3] = 255;
     }
 

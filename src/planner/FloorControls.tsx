@@ -2,7 +2,7 @@ import { Box, ChevronDown, ChevronUp, Footprints, Layers3 } from 'lucide-react';
 import { FloorSelect } from '../components/controls';
 import type { PlannerMode } from '../model/host';
 import type { ProjectDocument } from '../model/types';
-import { floorBand, floorCode } from './floors';
+import { floorBand, floorCode, stepFloorId } from './floors';
 
 interface FloorControlsProps {
   project: ProjectDocument;
@@ -89,18 +89,35 @@ export function FloorControls({
       </div>
       {(() => {
         const band = floorBand(project, floorId);
-        const index = band.findIndex(f => f.id === floorId);
-        const above = index < 0 ? band[0] : band[index + 1],
-          below = index < 0 ? undefined : band[index - 1];
+        const aboveId = stepFloorId(band, floorId, 1);
+        const belowId = stepFloorId(band, floorId, -1);
+        const labelFor = (id: string | null | undefined) => {
+          if (id === undefined) return null;
+          if (id === null) return 'OUT';
+          const target = band.find(f => f.id === id);
+          return target ? floorCode(project, target) : null;
+        };
+        const aboveLabel = labelFor(aboveId);
+        const belowLabel = labelFor(belowId);
         return (
           <div className="floor-step">
-            <button aria-label="Floor up" title="Floor up (⇧↑)" disabled={!above} onClick={() => stepFloor(1)}>
+            <button
+              aria-label="Floor up"
+              title="Floor up (⇧↑)"
+              disabled={aboveId === undefined}
+              onClick={() => stepFloor(1)}
+            >
               <ChevronUp size={14} />
-              {above && <b>{floorCode(project, above)}</b>}
+              {aboveLabel && <b>{aboveLabel}</b>}
             </button>
             <span className="floor-step-current">{floor ? floorCode(project, floor) : 'OUT'}</span>
-            <button aria-label="Floor down" title="Floor down (⇧↓)" disabled={!below} onClick={() => stepFloor(-1)}>
-              {below && <b>{floorCode(project, below)}</b>}
+            <button
+              aria-label="Floor down"
+              title="Floor down (⇧↓)"
+              disabled={belowId === undefined}
+              onClick={() => stepFloor(-1)}
+            >
+              {belowLabel && <b>{belowLabel}</b>}
               <ChevronDown size={14} />
             </button>
           </div>

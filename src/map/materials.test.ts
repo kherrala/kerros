@@ -40,6 +40,13 @@ describe('Natural anti-tiling material shaders', () => {
         expect(shader.fragmentShader).toContain('textureGrad(normalMap, kSampleUv');
         expect(shader.fragmentShader).toContain('textureGrad(roughnessMap, kSampleUv');
       }
+      if (profile.mortarLinear) {
+        expect(shader.fragmentShader).toContain('kMortarCol');
+        expect(shader.fragmentShader).toContain('mix(kMortarCol, kFaceCol, kOrm.b) * kOrm.r');
+      }
+      if (profile.clinker) {
+        expect(shader.fragmentShader).toContain('kClinker');
+      }
       mat.dispose();
     }
     expect(keys.size).toBe(FINISHES.length);

@@ -4,10 +4,10 @@ Kerros is an indoor-mapping toolkit shipped as four composable packages:
 
 | Package | What it is | Depends on |
 | --- | --- | --- |
-| **`@kerros/schema`** | The data model and pure operations — geometry, validation, routing. No React, no MapLibre, no browser storage. | — |
+| **`@kerros/schema`** | The data model, declarative Floorplan DSL compiler/linter, geometry, routing, and vector PDF/SVG/DXF export. No React, no MapLibre, no browser storage. | — |
 | **`@kerros/viewer`** | `FloorViewer`, a read-only 2D/3D floor viewer, plus the live-status contract. | React, MapLibre, Three.js |
-| **`@kerros/editor`** | `FloorEditor`, browser adapters and browser-safe CAD/SVG conversion. | React, MapLibre, Three.js |
-| **`@kerros/server`** | PDF/DWG extraction, OpenCV/OCR analysis and streamed AI import. | Node.js 22+; native analysis tools as needed |
+| **`@kerros/editor`** | `FloorEditor` (visual + Code Mode DSL editor), browser adapters and CAD/SVG conversion. | React, MapLibre, Three.js |
+| **`@kerros/server`** | PDF/DWG extraction, OpenCV/OCR analysis, streamed AI import, and the `kerros-mcp` server. | Node.js 22+; native analysis tools as needed |
 
 The viewer and editor re-export the schema APIs. The server is a separate optional package; its
 heavy extraction and analysis dependencies stay out of browser bundles. See the
@@ -67,7 +67,33 @@ const project = emptyProject(geoOrigin([24.94, 60.17]), 'My site');
 
 See [The editor](./editor) for adapters, modes, deep links and the status-panel slot.
 
-## Build a project in code
+## Author a building with the Floorplan DSL
+
+Prefer declarative code over imperative mutations? Write your building in Kerros DSL and compile it into a validated, code-first `ProjectDocument` (complete with embedded source, 3D roofs, and vector PDF/SVG/DXF export):
+
+```ts
+import { compileDsl, exportArchitecturalPdf } from '@kerros/schema';
+
+const compiled = compileDsl(`
+  project "Studio" { origin (24.942, 60.168) basemap plan view 3d }
+  floor ground "Ground" elevation 0m height 3.2m {
+    room hall "Hall" at (0, 0) size 6m x 4m material oak
+    room study "Study" right-of hall size 4m x 4m material oak
+    door between hall and study width 1.0m swing into study
+    door on hall.south at 50% width 1.1m swing into hall
+  }
+  expect all-reachable
+  expect lint-clean
+`);
+
+if (compiled.ok) {
+  const pdfBytes = exportArchitecturalPdf(compiled.project, { paperSize: 'A3' });
+}
+```
+
+Read the full [Floorplan DSL guide](./dsl), connect AI agents via the [MCP server & live bridge](./mcp), or browse the [DSL & drawing export API reference](/reference/dsl).
+
+## Build a project with low-level mutations
 
 To run the reference applications, start with [the Docker development stack](./development): `make up` runs the apps, documentation and importer. The [MML vector maps](./mml-maps) and [Import features](./ai-import) guides link to the optional API-key setup.
 

@@ -1,7 +1,7 @@
 ---
 layout: false
-title: A floor plan you can walk through
-description: Draw or import connected floor plans with AI, explore buildings in 3D, and navigate between floors. Embed the editor, viewer and Node.js import backend in your application.
+title: Draw it, or write it. Walk through every floor.
+description: Open-source indoor mapping & declarative Floorplan DSL. Author connected multi-floor buildings visually or in code, connect AI agents over MCP, explore in 3D and POV, and export vector PDF, SVG, and DXF.
 ---
 
 <script setup>

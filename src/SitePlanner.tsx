@@ -67,7 +67,7 @@ import { DrawingDock } from './planner/DrawingDock';
 import { FloorControls } from './planner/FloorControls';
 import { MapSettings } from './planner/MapSettings';
 import { ProjectSidebar, useProjectSidebar } from './planner/ProjectSidebar';
-import { floorBand } from './planner/floors';
+import { floorBand, stepFloorId } from './planner/floors';
 import { useDrawingTools } from './planner/useDrawingTools';
 import { useMapDisplay } from './planner/useMapDisplay';
 import { usePlannerKeyboard } from './planner/usePlannerKeyboard';
@@ -602,10 +602,8 @@ export function SitePlanner({
     setThreeD(true);
   }
   function stepFloor(direction: 1 | -1) {
-    const list = floorBand(project, floorId);
-    const index = list.findIndex(f => f.id === floorId);
-    const next = index < 0 ? (direction === 1 ? list[0] : list[list.length - 1]) : list[index + direction];
-    if (next) changeFloor(next.id);
+    const next = stepFloorId(floorBand(project, floorId), floorId, direction);
+    if (next !== undefined) changeFloor(next);
   }
   const keyHint = (label: string) => (showKeys ? <kbd className="key-hint">{label}</kbd> : null);
   function select(id: string | null, focus = false) {

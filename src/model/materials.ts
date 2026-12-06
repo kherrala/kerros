@@ -2,8 +2,8 @@ import type { MaterialKind } from './types';
 
 export const EXTERIOR_PRESETS = {
   limestone: { name: 'Limestone', material: 'stone', color: '#e2e4e6' },
-  brick: { name: 'Warm brick', material: 'brick', color: '#9b705b' },
-  darkBrick: { name: 'Dark brick', material: 'brick', color: '#7a4636' },
+  brick: { name: 'Warm brick', material: 'brick', color: '#9e5540' },
+  darkBrick: { name: 'Dark brick', material: 'brick', color: '#783d2e' },
   plaster: { name: 'Ivory render', material: 'plaster', color: '#e0ddd4' },
   timber: { name: 'Cedar cladding', material: 'timber', color: '#ab8b68' },
 } as const satisfies Record<string, { name: string; material: MaterialKind; color: string }>;

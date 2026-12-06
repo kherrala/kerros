@@ -381,6 +381,7 @@ export class SceneLayer implements CustomLayerInterface {
   private presentedElevation = (z: number) => z;
   private cage = new UndergroundCage();
   private sun?: THREE.DirectionalLight;
+  private fillLight?: THREE.DirectionalLight;
   /** The two lights that are not the sun, kept so the scene can be re-lit without being rebuilt. */
   private skyLight?: THREE.HemisphereLight;
   private roomLight?: THREE.HemisphereLight;
@@ -444,26 +445,34 @@ export class SceneLayer implements CustomLayerInterface {
     const c = canvas.getContext('2d')!;
     const g = c.createLinearGradient(0, 0, 0, 256);
     if (evening) {
-      g.addColorStop(0, '#22293f');
-      g.addColorStop(0.42, '#5d5570');
-      g.addColorStop(0.52, '#c08a5f');
-      g.addColorStop(1, '#241f1c');
+      g.addColorStop(0, '#182038');
+      g.addColorStop(0.38, '#4c4b68');
+      g.addColorStop(0.49, '#c78556');
+      g.addColorStop(0.55, '#594238');
+      g.addColorStop(1, '#1e1a18');
     } else {
-      g.addColorStop(0, '#719dcc');
-      g.addColorStop(0.35, '#c0d5e5');
-      g.addColorStop(0.49, '#f6eedf');
-      g.addColorStop(0.54, '#b3ada0');
-      g.addColorStop(1, '#605f55');
+      g.addColorStop(0, '#4c7fc2');
+      g.addColorStop(0.28, '#8eb7df');
+      g.addColorStop(0.46, '#e6e8e9');
+      g.addColorStop(0.5, '#f8eedc');
+      g.addColorStop(0.54, '#9e9584');
+      g.addColorStop(1, '#4f4c43');
     }
     c.fillStyle = g;
     c.fillRect(0, 0, 512, 256);
-    // Broad sky openings add directional reflections without a downloaded HDR panorama.
-    for (const [x, y, radius] of [
-      [110, 83, 65],
-      [370, 58, 44],
-    ]) {
+    // Solar halo + broad sky cloud openings add directional specular life without a downloaded HDRI.
+    for (const [x, y, radius, alpha] of evening
+      ? [
+          [110, 118, 56, 0.55],
+          [360, 74, 48, 0.25],
+        ]
+      : [
+          [125, 86, 52, 0.95],
+          [125, 86, 16, 1.0],
+          [370, 62, 58, 0.65],
+        ]) {
       const cloud = c.createRadialGradient(x, y, 0, x, y, radius);
-      cloud.addColorStop(0, evening ? 'rgba(249,188,139,.42)' : 'rgba(255,252,239,.8)');
+      cloud.addColorStop(0, evening ? `rgba(255,192,138,${alpha})` : `rgba(255,251,238,${alpha})`);
       cloud.addColorStop(1, 'rgba(255,255,255,0)');
       c.fillStyle = cloud;
       c.fillRect(x - radius, y - radius, radius * 2, radius * 2);
@@ -501,6 +510,11 @@ export class SceneLayer implements CustomLayerInterface {
       this.sun.position.set(...beam.position);
       this.fitShadowCamera();
     }
+    if (this.fillLight) {
+      this.fillLight.color.set(sun.evening ? '#6478a8' : '#a8c8ef');
+      this.fillLight.intensity = this.poolLitOnly ? 0 : sun.evening ? 0.18 : 0.26;
+      this.fillLight.position.set(-beam.position[0], -beam.position[1], 55);
+    }
     this.refreshShadows();
     this.map?.triggerRepaint();
   }
@@ -531,6 +545,7 @@ export class SceneLayer implements CustomLayerInterface {
     light.target.updateMatrixWorld();
     // Keep the light's direction, just re-seat it above the model's centre far enough to clear it.
     const reach = Math.max(size.x, size.y, size.z) || 1;
+    light.shadow.normalBias = Math.max(0.03, Math.min(0.18, reach * 0.00075));
     const direction = light.position.clone().normalize();
     light.position.copy(centre).addScaledVector(direction, reach * 1.6 + 40);
     light.updateMatrixWorld();
@@ -1584,15 +1599,16 @@ export class SceneLayer implements CustomLayerInterface {
     const beam = sunlight(sun);
     const light = new THREE.DirectionalLight(beam.color, this.poolLitOnly ? 0 : beam.intensity);
     light.position.set(...beam.position);
-    // A dim, cool fill from the opposite quarter. Real interiors and streets bounce light back into
-    // the shadow side; without it every unlit façade collapses to the same dead tone.
+    // A cool sky-bounce fill placed strictly opposite the sun's azimuth. Real skies and streets bounce
+    // blue ambient light into the shadow side; without it unlit brick and stone façades collapse flat.
     const fill = new THREE.DirectionalLight(
-      evening ? '#7f90bd' : '#cfe0f2',
-      this.poolLitOnly ? 0 : evening ? 0.16 : 0.18,
+      evening ? '#6478a8' : '#a8c8ef',
+      this.poolLitOnly ? 0 : evening ? 0.18 : 0.26,
     );
     fill.layers.enableAll();
-    fill.position.set(evening ? -80 : 85, evening ? 60 : 55, 45);
+    fill.position.set(-beam.position[0], -beam.position[1], 55);
     this.scene.add(fill);
+    this.fillLight = fill;
     light.layers.enableAll();
     light.castShadow = true;
     light.shadow.autoUpdate = false; // redrawn by refreshShadows(), not by every lamp that moves

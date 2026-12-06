@@ -16,6 +16,10 @@ type NaturalProfile = {
   wallStreak?: number;
   baseDamp?: number;
   grassTint?: boolean;
+  /** Independent neutral linear RGB mortar/grout colour blended where ORM channel B (face mask) is 0. */
+  mortarLinear?: [number, number, number];
+  /** Authentic kiln-fired darker clinker brick variation on ~20% of bricks. */
+  clinker?: boolean;
 };
 
 export const NATURAL_PROFILES: Record<SurfaceFinish, NaturalProfile> = {
@@ -25,13 +29,14 @@ export const NATURAL_PROFILES: Record<SurfaceFinish, NaturalProfile> = {
     colsExpr: '4.0 + mod(kTileRow, 3.0)',
     staggerExpr: 'fract(kTileRow * 0.37)',
     shiftCourse: true,
-    blockLum: 0.16,
-    blockWarm: 0.06,
+    blockLum: 0.17,
+    blockWarm: 0.065,
     macroLum: 0.18,
     macroWarm: 0.08,
     macroRough: 0.16,
     wallStreak: 0.11,
     baseDamp: 0.14,
+    mortarLinear: [0.27, 0.26, 0.24],
   },
   paving: {
     mode: 'course',
@@ -39,25 +44,28 @@ export const NATURAL_PROFILES: Record<SurfaceFinish, NaturalProfile> = {
     colsExpr: '4.0 + mod(kTileRow, 2.0)',
     staggerExpr: 'fract(kTileRow * 0.43)',
     shiftCourse: true,
-    blockLum: 0.14,
+    blockLum: 0.15,
     blockWarm: 0.055,
     macroLum: 0.2,
     macroWarm: 0.09,
     macroRough: 0.18,
+    mortarLinear: [0.22, 0.22, 0.2],
   },
   brick: {
     mode: 'course',
-    rows: 14,
-    colsExpr: '7.0',
+    rows: 12,
+    colsExpr: '6.0',
     staggerExpr: 'mod(kTileRow, 2.0) * 0.5',
     shiftCourse: true,
-    blockLum: 0.15,
-    blockWarm: 0.07,
+    blockLum: 0.24,
+    blockWarm: 0.11,
     macroLum: 0.15,
     macroWarm: 0.06,
-    macroRough: 0.14,
-    wallStreak: 0.09,
-    baseDamp: 0.12,
+    macroRough: 0.16,
+    wallStreak: 0.1,
+    baseDamp: 0.14,
+    mortarLinear: [0.46, 0.43, 0.38],
+    clinker: true,
   },
   oak: {
     mode: 'course',
@@ -139,6 +147,7 @@ export const NATURAL_PROFILES: Record<SurfaceFinish, NaturalProfile> = {
     macroLum: 0.04,
     macroWarm: 0.015,
     macroRough: 0.08,
+    mortarLinear: [0.42, 0.43, 0.44],
   },
   ceiling: {
     mode: 'grid',
@@ -242,7 +251,7 @@ vec4 kSampleHex(sampler2D tex, vec2 uv, vec2 dx, vec2 dy, vec2 o1, vec2 o2, vec2
 export function applyNaturalSurface(material: THREE.MeshStandardMaterial, kind: SurfaceFinish) {
   const p = NATURAL_PROFILES[kind];
   const f = (n: number) => n.toFixed(4);
-  material.customProgramCacheKey = () => `kerros-nat-v1-${kind}`;
+  material.customProgramCacheKey = () => `kerros-nat-v2-${kind}`;
   material.onBeforeCompile = shader => {
     shader.vertexShader =
       'varying vec3 vKerrosWorldPos;\nvarying vec3 vKerrosWorldNormal;\n' +
@@ -291,7 +300,8 @@ export function applyNaturalSurface(material: THREE.MeshStandardMaterial, kind: 
            vec2 kBlockKey = vec2(kBlockId, kCourseId);
            float kBlkL = (kHash12(kBlockKey + vec2(3.1, 7.7)) - 0.5) * ${f(p.blockLum)};
            float kBlkW = (kHash12(kBlockKey * 1.7 + vec2(13.4, 2.9)) - 0.5) * ${f(p.blockWarm ?? 0)};
-           kBlockRough = (kHash12(kBlockKey * 2.3 + vec2(5.2, 11.1)) - 0.5) * 0.09;`
+           ${p.clinker ? `float kClinker = smoothstep(0.74, 0.96, kHash12(kBlockKey * 3.1 + vec2(17.2, 5.9))); kBlkL -= kClinker * 0.24; kBlkW -= kClinker * 0.07;` : ''}
+           kBlockRough = (kHash12(kBlockKey * 2.3 + vec2(5.2, 11.1)) - 0.5) * 0.11;`
         : `float kBlkL = 0.0; float kBlkW = 0.0;`;
 
     const streakExpr = p.wallStreak
@@ -308,12 +318,12 @@ export function applyNaturalSurface(material: THREE.MeshStandardMaterial, kind: 
       ? `vec3 kTint = vec3(1.0 + kWarm * 1.15, 1.0 + kWarm * 0.15, 1.0 - kWarm * 1.25);`
       : `vec3 kTint = vec3(1.0 + kWarm, 1.0 + kWarm * 0.35, 1.0 - kWarm * 0.75);`;
 
-    const roughSample =
+    const ormSample =
       p.mode === 'hex'
-        ? `vec4 texelRoughness = kSampleHex(roughnessMap, vRoughnessMapUv, kDdx, kDdy, kO1, kO2, kO3, kHexW);`
+        ? `kSampleHex(roughnessMap, vRoughnessMapUv, kDdx, kDdy, kO1, kO2, kO3, kHexW)`
         : p.mode === 'course' && p.shiftCourse
-          ? `vec4 texelRoughness = textureGrad(roughnessMap, kSampleUv, kDdx, kDdy);`
-          : `vec4 texelRoughness = texture2D(roughnessMap, vRoughnessMapUv);`;
+          ? `textureGrad(roughnessMap, kSampleUv, kDdx, kDdy)`
+          : `texture2D(roughnessMap, vRoughnessMapUv)`;
 
     const normalSample =
       p.mode === 'hex'
@@ -321,6 +331,17 @@ export function applyNaturalSurface(material: THREE.MeshStandardMaterial, kind: 
         : p.mode === 'course' && p.shiftCourse
           ? `vec3 mapN = textureGrad(normalMap, kSampleUv, kDdx, kDdy).xyz * 2.0 - 1.0;`
           : `vec3 mapN = texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0;`;
+
+    const colorCombine = p.mortarLinear
+      ? `float kWeatherScale = clamp(1.0 + (kMacro - 0.5) * ${f(p.macroLum)} + kStreak - kDamp, 0.72, 1.24);
+         vec3 kFaceCol = diffuseColor.rgb * sampledDiffuseColor.rgb * kTint * clamp(kWeatherScale + kBlkL, 0.58, 1.24);
+         vec3 kMortarBase = mix(vec3(${f(p.mortarLinear[0])}, ${f(p.mortarLinear[1])}, ${f(p.mortarLinear[2])}), diffuseColor.rgb, 0.14);
+         vec3 kMortarCol = kMortarBase * clamp(kWeatherScale, 0.72, 1.18);
+         diffuseColor.rgb = mix(kMortarCol, kFaceCol, kOrm.b) * kOrm.r;
+         diffuseColor.a *= sampledDiffuseColor.a;`
+      : `float kLum = 1.0 + (kMacro - 0.5) * ${f(p.macroLum)} + kBlkL + kStreak - kDamp;
+         sampledDiffuseColor.rgb *= kTint * clamp(kLum, 0.72, 1.24) * kOrm.r;
+         diffuseColor *= sampledDiffuseColor;`;
 
     shader.fragmentShader =
       GLSL_NOISE_HELPERS +
@@ -331,10 +352,14 @@ export function applyNaturalSurface(material: THREE.MeshStandardMaterial, kind: 
           `float kMacro = kFbm3(vKerrosWorldPos * 0.085);
            float kMacroWarmN = kFbm3(vKerrosWorldPos * 0.065 + vec3(41.2, 17.6, 9.4));
            float kBlockRough = 0.0;
+           vec4 kOrm = vec4(1.0, 0.84, 1.0, 1.0);
            #ifdef USE_MAP
              vec2 kDdx = dFdx(vMapUv);
              vec2 kDdy = dFdy(vMapUv);
              ${uvSetup}
+             #ifdef USE_ROUGHNESSMAP
+               kOrm = ${ormSample};
+             #endif
              #ifdef DECODE_VIDEO_TEXTURE
                sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
              #endif
@@ -342,11 +367,9 @@ export function applyNaturalSurface(material: THREE.MeshStandardMaterial, kind: 
              ${blockMod}
              float kStreak = ${streakExpr};
              float kDamp = ${dampExpr};
-             float kLum = 1.0 + (kMacro - 0.5) * ${f(p.macroLum)} + kBlkL + kStreak - kDamp;
              float kWarm = (kMacroWarmN - 0.5) * ${f(p.macroWarm)} + kBlkW;
              ${tintExpr}
-             sampledDiffuseColor.rgb *= kTint * clamp(kLum, 0.72, 1.24);
-             diffuseColor *= sampledDiffuseColor;
+             ${colorCombine}
            #endif`,
         )
         .replace(
@@ -354,11 +377,11 @@ export function applyNaturalSurface(material: THREE.MeshStandardMaterial, kind: 
           `float roughnessFactor = roughness;
            #ifdef USE_ROUGHNESSMAP
              #ifdef USE_MAP
-               ${roughSample}
+               float kRawRough = kOrm.g;
              #else
-               vec4 texelRoughness = texture2D( roughnessMap, vRoughnessMapUv );
+               float kRawRough = texture2D( roughnessMap, vRoughnessMapUv ).g;
              #endif
-             roughnessFactor *= clamp(texelRoughness.g + (kMacro - 0.5) * ${f(p.macroRough)} + kBlockRough, 0.14, 0.99);
+             roughnessFactor *= clamp(kRawRough + (kMacro - 0.5) * ${f(p.macroRough)} + kBlockRough, 0.14, 0.99);
            #endif`,
         )
         .replace(
@@ -518,22 +541,22 @@ export class MaterialLibrary {
     const [map, normalMap, roughnessMap] = maps;
     const ns =
       kind === 'stone'
-        ? 1.15
+        ? 1.0
         : kind === 'brick'
-          ? 1.2
+          ? 0.95
           : kind === 'roof'
-            ? 1.1
+            ? 0.95
             : kind === 'paving'
-              ? 1.0
+              ? 0.9
               : kind === 'grass'
-                ? 0.9
+                ? 0.75
                 : kind === 'oak' || kind === 'timber'
-                  ? 0.75
+                  ? 0.65
                   : kind === 'tile' || kind === 'ceiling'
-                    ? 0.65
+                    ? 0.55
                     : kind === 'plaster' || kind === 'veneer'
-                      ? 0.35
-                      : 0.6;
+                      ? 0.3
+                      : 0.55;
     const material = new THREE.MeshStandardMaterial({
       color,
       map,

@@ -1,61 +1,255 @@
 <div class="landing">
   <a class="lp-skip" href="#main">Skip to content</a>
   <header class="lp-nav">
-    <a class="lp-brand" href="./" aria-label="Kerros home"
-      ><span class="lp-mark" aria-hidden="true">▱<span>▱</span><span>▱</span></span>kerros<span class="lp-wordmark-note"
-        >SPACES, CONNECTED.</span
-      ></a
-    >
+    <a class="lp-brand" href="./" aria-label="Kerros home">
+      <svg class="lp-mark-svg" viewBox="0 0 32 32" width="30" height="30" fill="none" aria-hidden="true">
+        <path d="M16 4L28 10L16 16L4 10L16 4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" fill="currentColor" fill-opacity="0.14"/>
+        <path d="M4 16L16 22L28 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M4 22L16 28L28 22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>kerros</span>
+      <span class="lp-wordmark-note">INDOOR MAPPING &amp; DSL</span>
+    </a>
     <nav aria-label="Main navigation">
-      <a href="#showcases">Watch</a><a href="#ai-import">AI import</a><a href="./guide/getting-started.html">Documentation</a
-      ><a href="https://github.com/kherrala/kerros">GitHub ↗</a>
+      <a href="#dsl">Floorplan DSL</a>
+      <a href="#showcases">Workflow</a>
+      <a href="#ai-mcp">AI &amp; MCP</a>
+      <a href="./guide/dsl.html">DSL Docs</a>
+      <a href="./guide/getting-started.html">Guides</a>
+      <a href="https://github.com/kherrala/kerros">GitHub</a>
     </nav>
     <div class="lp-nav-actions">
-      <button class="lp-theme" type="button" aria-label="Switch color theme">◐</button
-      ><a class="lp-button lp-small" href="./app.html" target="_self">Open editor <span aria-hidden="true">↗</span></a>
+      <button class="lp-theme" type="button" aria-label="Switch color theme">
+        <svg class="lp-icon-sun" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <svg class="lp-icon-moon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+          <path d="M15.8 12.2A6.5 6.5 0 0 1 7.8 4.2a6.5 6.5 0 1 0 8 8Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <a class="lp-button lp-small" href="./app.html" target="_self">
+        <span>Open editor</span>
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+          <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </a>
     </div>
   </header>
   <main id="main">
     <section class="lp-hero" aria-labelledby="lp-title">
-      <p class="lp-eyebrow"><span></span> OPEN SOURCE · INDOOR MAPPING</p>
-      <h1 id="lp-title">A floor plan you<br>can <em>walk through.</em></h1>
-      <div class="lp-hero-bottom">
-        <p>
-          Draw connected spaces on a real map, or import a drawing with AI. Explore the building in 3D and find your way
-          from one floor to the next.
+      <div class="lp-hero-copy">
+        <h1 id="lp-title">Draw it, or write it.<br><em>Walk through every floor.</em></h1>
+        <p class="lp-hero-lead">
+          Author connected multi-storey buildings over real maps—visually in the editor, declaratively in the
+          <strong>Kerros Floorplan DSL</strong>, or through AI agents over MCP. Inspect every room in PBR 3D and POV,
+          then export seamless vector PDF, SVG, and DXF sheets.
         </p>
         <div class="lp-actions">
-          <a class="lp-button" href="./app.html" target="_self">Start building <span aria-hidden="true">↗</span></a
-          ><a class="lp-text-link" href="#showcases">See it in motion <span aria-hidden="true">↓</span></a>
+          <a class="lp-button" href="./app.html" target="_self">
+            <span>Open the editor</span>
+            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+              <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+          <a class="lp-button lp-secondary" href="./guide/dsl.html">
+            <span>Read DSL guide</span>
+          </a>
+          <a class="lp-text-link" href="#dsl">
+            <span>Inspect live examples</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M8 3.5V12.5M8 12.5L4.5 9M8 12.5L11.5 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
         </div>
       </div>
-      <div class="lp-platform">
-        <span>Built with React, MapLibre & Three.js</span><span>Metric geometry</span><span>Portable JSON</span
-        ><span>MIT licensed</span>
+      <figure class="lp-hero-plate" aria-label="Kerros DSL source paired with its compiled mitered floor plan">
+        <div class="lp-plate-bar">
+          <span class="lp-plate-file">olavinlinna.dsl</span>
+          <span class="lp-plate-meta">28.9011°E 61.8639°N · SCALE 1:250</span>
+        </div>
+        <div class="lp-plate-body">
+          <pre class="lp-plate-code"><code><span class="tk-kw">wall</span> bell_arc <span class="tk-num">(-28.5, 23)</span> <span class="tk-kw">arc</span> <span class="tk-num">(-14.5, 23)</span>
+  <span class="tk-prop">radius</span> <span class="tk-num">7.8m</span> <span class="tk-kw">cw major segments</span> <span class="tk-num">28</span>
+<span class="tk-kw">room</span> kellotorni <span class="tk-str">"Kellotorni"</span> <span class="tk-kw">enclose</span> <span class="tk-num">(-21.5, 26.4)</span>
+<span class="tk-kw">stair</span> spiral <span class="tk-prop">model</span> spiral <span class="tk-kw">serves</span> [ground..towers]
+<span class="tk-kw">door between</span> bell_core <span class="tk-kw">and</span> palace <span class="tk-prop">width</span> <span class="tk-num">1.6m</span>
+<span class="tk-kw">roof on</span> olavinlinna <span class="tk-prop">color</span> <span class="tk-str">"#2e3844"</span> {
+  <span class="tk-kw">cone at</span> <span class="tk-num">(-21.5, 26.4)</span> <span class="tk-prop">radius</span> <span class="tk-num">9.2m</span> <span class="tk-prop">peak</span> <span class="tk-num">28.8m</span>
+}
+<span class="tk-kw">expect</span> all-reachable &amp; lint-clean</code></pre>
+          <div class="lp-plate-drawing">
+            <svg viewBox="0 0 320 220" width="100%" height="100%" role="img" aria-label="Compiled architectural plan of a round stone tower with spiral staircase, mitered walls, windows, and palace hall">
+              <defs>
+                <pattern id="lp-grid-hero" width="16" height="16" patternUnits="userSpaceOnUse">
+                  <path d="M 16 0 L 0 0 0 16" fill="none" stroke="currentColor" stroke-opacity="0.09" stroke-width="0.6"/>
+                </pattern>
+              </defs>
+              <rect width="320" height="220" fill="url(#lp-grid-hero)"/>
+              <path d="M 110 116 A 54 54 0 1 1 210 116 Z" fill="var(--lp-plan-fill)" stroke="none"/>
+              <rect x="62" y="116" width="196" height="72" fill="var(--lp-plan-fill-alt)" stroke="none"/>
+              <path d="M 103 116 A 61 61 0 1 1 217 116 L 265 116 L 265 195 L 55 195 L 55 116 Z M 115 116 L 205 116 A 49 49 0 1 0 115 116 Z M 67 128 L 67 183 L 253 183 L 253 128 Z" fill="var(--lp-poche)" fill-rule="evenodd" stroke="var(--lp-poche)" stroke-width="0.6" stroke-linejoin="round"/>
+              <rect x="148" y="115" width="24" height="14" fill="var(--lp-paper)"/>
+              <line x1="148" y1="122" x2="148" y2="98" stroke="var(--lp-ink)" stroke-width="1.5"/>
+              <path d="M 172 122 A 24 24 0 0 0 148 98" fill="none" stroke="var(--lp-accent)" stroke-width="1.1" stroke-dasharray="3 2"/>
+              <rect x="144" y="182" width="32" height="14" fill="var(--lp-paper)"/>
+              <line x1="144" y1="189" x2="144" y2="173" stroke="var(--lp-ink)" stroke-width="1.3"/>
+              <line x1="176" y1="189" x2="176" y2="173" stroke="var(--lp-ink)" stroke-width="1.3"/>
+              <path d="M 160 189 A 16 16 0 0 0 144 173 M 160 189 A 16 16 0 0 1 176 173" fill="none" stroke="var(--lp-accent)" stroke-width="1" stroke-dasharray="3 2"/>
+              <g stroke="var(--lp-accent)" stroke-width="1.3">
+                <line x1="154" y1="28" x2="166" y2="28"/>
+                <line x1="154" y1="32" x2="166" y2="32"/>
+                <line x1="106" y1="60" x2="114" y2="51"/>
+                <line x1="214" y1="60" x2="206" y2="51"/>
+              </g>
+              <g transform="translate(160, 74)">
+                <circle r="19" fill="var(--lp-paper)" stroke="var(--lp-ink)" stroke-width="1.2"/>
+                <g stroke="var(--lp-muted)" stroke-width="0.7">
+                  <line x1="0" y1="-19" x2="0" y2="19"/>
+                  <line x1="-19" y1="0" x2="19" y2="0"/>
+                  <line x1="-13.4" y1="-13.4" x2="13.4" y2="13.4"/>
+                  <line x1="13.4" y1="-13.4" x2="-13.4" y2="13.4"/>
+                  <line x1="-9.5" y1="-16.5" x2="9.5" y2="16.5"/>
+                  <line x1="9.5" y1="-16.5" x2="-9.5" y2="16.5"/>
+                </g>
+                <circle r="3.6" fill="var(--lp-ink)"/>
+                <path d="M 12 0 A 12 12 0 1 1 0 -12" fill="none" stroke="var(--lp-accent)" stroke-width="1.2"/>
+              </g>
+              <g class="lp-svg-dim" fill="var(--lp-muted)" stroke="var(--lp-muted)" stroke-width="0.7">
+                <line x1="55" y1="208" x2="265" y2="208"/>
+                <line x1="55" y1="202" x2="55" y2="213"/>
+                <line x1="265" y1="202" x2="265" y2="213"/>
+                <text x="160" y="205" text-anchor="middle" stroke="none" font-size="8.5">16.50 m</text>
+              </g>
+              <text x="160" y="156" text-anchor="middle" fill="var(--lp-ink)" font-size="10.5" font-weight="600">Bell Tower Vestibule</text>
+              <text x="160" y="168" text-anchor="middle" fill="var(--lp-muted)" font-size="8.5" class="lp-svg-dim">165.0 m² · stone</text>
+            </svg>
+          </div>
+        </div>
+        <figcaption class="lp-plate-foot">
+          <span class="lp-check-pill">
+            <svg viewBox="0 0 14 14" width="12" height="12" fill="none" aria-hidden="true"><path d="M2.8 7.3L5.6 10.1L11.2 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            all-reachable
+          </span>
+          <span class="lp-check-pill">
+            <svg viewBox="0 0 14 14" width="12" height="12" fill="none" aria-hidden="true"><path d="M2.8 7.3L5.6 10.1L11.2 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            lint-clean
+          </span>
+          <span class="lp-plate-stat">4 floors · 7,280 m² · 14 roof sections</span>
+        </figcaption>
+      </figure>
+    </section>
+    <div class="lp-platform" aria-label="Core capabilities">
+      <span>Declarative Floorplan DSL</span>
+      <span>React · MapLibre · Three.js</span>
+      <span>MCP Server &amp; Live Bridge</span>
+      <span>Vector PDF · SVG · DXF</span>
+      <span>MIT Licensed</span>
+    </div>
+    <section id="dsl" class="lp-dsl-section" aria-labelledby="lp-dsl-title">
+      <div class="lp-section-head lp-dsl-head">
+        <div>
+          <h2 id="lp-dsl-title">One declarative language for entire buildings.</h2>
+          <p>
+            Write structural grids, curved stone drums, relationship-first doors, multi-floor inheritance, 3D roofs, and
+            compile-time assertions. Source code lives inside <code>project.dsl</code> so visual and code edits stay in
+            one portable file.
+          </p>
+        </div>
+        <div class="lp-dsl-links">
+          <a class="lp-text-link" href="./guide/dsl.html">
+            <span>Floorplan DSL guide</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+          <a class="lp-text-link" href="./reference/dsl.html">
+            <span>DSL &amp; export API</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+        </div>
+      </div>
+      <div class="lp-workbench" data-dsl-workbench>
+        <div class="lp-workbench-bar">
+          <div class="lp-tabs" role="tablist" aria-label="Floorplan DSL examples">
+            <button type="button" role="tab" id="tab-castle" aria-selected="true" aria-controls="panel-dsl" data-dsl-tab="castle">Olavinlinna · Round Towers</button>
+            <button type="button" role="tab" id="tab-grid" aria-selected="false" aria-controls="panel-dsl" data-dsl-tab="grid">Structural Grid · Studio</button>
+            <button type="button" role="tab" id="tab-house" aria-selected="false" aria-controls="panel-dsl" data-dsl-tab="house">Multi-Floor · Extends &amp; Expect</button>
+          </div>
+          <div class="lp-workbench-actions">
+            <button type="button" class="lp-copy-btn" data-dsl-copy>
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8V9.2A1.3 1.3 0 0 0 3.8 10.5H5.5" stroke="currentColor" stroke-width="1.5"/>
+              </svg>
+              <span>Copy DSL</span>
+            </button>
+            <a class="lp-workbench-open" href="./app.html" target="_self">
+              <span>Try in Code Mode</span>
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+                <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </a>
+          </div>
+        </div>
+        <div class="lp-workbench-grid" id="panel-dsl" role="tabpanel" aria-labelledby="tab-castle">
+          <div class="lp-code-pane">
+            <div class="lp-code-scroll">
+              <div class="lp-code-lines" data-dsl-lines aria-hidden="true"></div>
+              <pre class="lp-code-pre"><code data-dsl-code></code></pre>
+            </div>
+          </div>
+          <div class="lp-preview-pane">
+            <div class="lp-preview-head">
+              <strong data-dsl-caption>Olavinlinna · Savonlinna (1475)</strong>
+              <span data-dsl-badge>real island footprint · 4 storeys</span>
+            </div>
+            <div class="lp-preview-canvas" data-dsl-svg></div>
+            <div class="lp-preview-metrics" data-dsl-metrics></div>
+            <div class="lp-preview-checks" data-dsl-checks></div>
+          </div>
+        </div>
+      </div>
+      <div class="lp-compile-strip">
+        <div>
+          <h3>Code-first portable JSON</h3>
+          <p><code>compileDsl()</code> embeds source in <code>project.dsl</code> alongside viewer defaults (<code>basemap</code>, <code>lighting</code>, <code>city-buildings</code>). Round-trip visual edits back with <code>projectToDsl()</code>.</p>
+        </div>
+        <div>
+          <h3>Seamless PDF, SVG &amp; DXF</h3>
+          <p>Exact mitered wall footprints unioned into clean architectural poché with rounded joins, circular spiral stairs, door swing arcs, metric scales, and AutoCAD R12 layers.</p>
+        </div>
+        <div>
+          <h3>Real-world PBR 3D &amp; daylight</h3>
+          <p>GPU anti-tiling shaders eliminate repetition across large masonry walls, courtyards, and roofs—paired with neutral lime mortar, solar position lighting, and POV walkthroughs.</p>
+        </div>
       </div>
     </section>
     <section id="showcases" class="lp-showcases" aria-labelledby="lp-showcase-title">
       <div class="lp-section-head">
-        <p class="lp-eyebrow">THE WORKFLOW</p>
-        <h2 id="lp-showcase-title">Draw it. Explore it. Find your way.</h2>
-        <p>Three recordings from the working editor. Play at your own pace.</p>
+        <h2 id="lp-showcase-title">Draw visually, explore in 3D, walk every floor.</h2>
+        <p>Three recordings captured from the live editor. Every visual plan compiles to the exact same connected model as Kerros DSL.</p>
       </div>
       <article class="lp-demo" id="build">
         <div class="lp-demo-copy">
-          <span class="lp-number">01 / BUILD</span>
           <h3>From parcel<br>to floor plan.</h3>
           <p>
-            Start over the MML basemap and cadastral boundaries. Draw walls, enclose a space and divide it into rooms.
-            Move a shared wall and its rooms follow.
+            Start over MML vector mapping and cadastral boundaries. Draw walls, enclose spaces, and split rooms—move a
+            shared wall and adjacent spaces follow automatically.
           </p>
           <ul>
             <li>Grid and 15° angle snapping</li>
-            <li>Connected walls and room boundaries</li>
-            <li>Hinged, sliding and double doors</li>
+            <li>Shared junctions and automatic footprint masking</li>
+            <li>Hinged, sliding, and double doors</li>
           </ul>
-          <a class="lp-text-link" href="./guide/geometry.html"
-            >Understand the geometry <span aria-hidden="true">↗</span></a
-          >
+          <a class="lp-text-link" href="./guide/geometry.html">
+            <span>Understand the geometry</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
         </div>
         <figure class="lp-film">
           <video
@@ -75,18 +269,22 @@
       </article>
       <article class="lp-demo" id="explore">
         <div class="lp-demo-copy">
-          <span class="lp-number">02 / EXPLORE</span>
           <h3>Every floor.<br>One building.</h3>
           <p>
-            Rotate a cutaway, switch levels and step inside. Ride an elevator with working doors and a cabin mirror, or
-            take the stairs and moving escalators.
+            Inspect cutaways, switch to Outdoor Site to close the 3D roofs, or step inside at eye level. Ride working
+            elevators, climb spiral stairs, and traverse moving escalators.
           </p>
           <ul>
-            <li>Floor cutaways and full building stacks</li>
-            <li>Underground floors and mezzanines</li>
-            <li>Elevators, stairs and escalators in POV</li>
+            <li>Cutaways, full stacks, and 3D conical/pitched roofs</li>
+            <li>Underground levels and mezzanines</li>
+            <li>Solar daylighting with cool opposite-sun sky fill</li>
           </ul>
-          <a class="lp-text-link" href="./app.html" target="_self">Explore the sample buildings <span aria-hidden="true">↗</span></a>
+          <a class="lp-text-link" href="./app.html" target="_self">
+            <span>Explore Olavinlinna &amp; sample buildings</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
         </div>
         <figure class="lp-film">
           <video
@@ -101,27 +299,27 @@
             <source data-media-file="building-3d.mp4" type="video/mp4">
             <track kind="captions" src="./media/building-3d.vtt" srclang="en" label="Demo annotations" default>
           </video>
-          <figcaption>
-            <span>BUILDING EXPLORATION</span><span>Rotate · change floors · ride the elevator</span>
-          </figcaption>
+          <figcaption><span>BUILDING EXPLORATION</span><span>Rotate · switch floors · ride the elevator</span></figcaption>
         </figure>
       </article>
       <article class="lp-demo" id="navigate">
         <div class="lp-demo-copy">
-          <span class="lp-number">03 / NAVIGATE</span>
           <h3>Find a way through<br>the impossible.</h3>
           <p>
-            Start beside a pool in the tiled bath levels. Find a route upstairs, ride the elevator and emerge into
-            the offices. Five connected levels, explored through the same indoor navigation model.
+            Start beside a pool in the tiled bath levels, route upstairs through an elevator, and emerge into the
+            offices. Procedural multi-level spaces navigated through the exact same routing graph.
           </p>
           <ul>
-            <li>First-person movement with adjustable FOV</li>
+            <li>First-person walk mode with adjustable FOV</li>
             <li>Cross-floor wayfinding and route playback</li>
-            <li>Clear pool water, underwater lighting and ambience</li>
+            <li>Refractive water, caustics, and procedural ambience</li>
           </ul>
-          <a class="lp-text-link" href="./app.html#p=sample-backrooms-v9&v=walk"
-            >Enter the Backrooms <span aria-hidden="true">↗</span></a
-          >
+          <a class="lp-text-link" href="./app.html#p=sample-backrooms-v9&v=walk">
+            <span>Enter the Backrooms</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
         </div>
         <figure class="lp-film">
           <video
@@ -136,121 +334,174 @@
             <source data-media-file="backrooms-route.mp4" type="video/mp4">
             <track kind="captions" src="./media/backrooms-route.vtt" srclang="en" label="Demo annotations" default>
           </video>
-          <figcaption><span>POV & WAYFINDING</span><span>Pool rooms · elevator · offices</span></figcaption>
+          <figcaption><span>POV &amp; WAYFINDING</span><span>Pool rooms · elevator · offices</span></figcaption>
         </figure>
       </article>
       <p class="lp-recording-note">
         Silent recordings with on-screen annotations. Open a demo to hear its ambient sound and music.
       </p>
     </section>
-    <section id="ai-import" class="lp-model lp-import" aria-labelledby="lp-import-title">
-      <div>
-        <p class="lp-eyebrow">FROM DRAWING TO EDITABLE PLAN</p>
-        <h2 id="lp-import-title">Bring a drawing.<br>Build it with AI.</h2>
+    <section id="ai-mcp" class="lp-dark-band" aria-labelledby="lp-ai-title">
+      <div class="lp-dark-copy">
+        <h2 id="lp-ai-title">Built for AI agents and real architectural drawings.</h2>
         <p>
-          Import an image, PDF or DWG with Claude. Watch accepted walls and rooms appear in your live project,
-          compare the detected vectors with the original drawing, and guide the work through chat.
+          Connect Claude Desktop, Cursor, or any MCP client straight to a live browser editor—or import PDF, DWG, and
+          image drawings with calibrated scale. Agents query <code>describe_dsl</code> for exact primitives, compile
+          declaratively with <code>execute_dsl</code>, and inspect live 3D renders with <code>render_view</code>.
         </p>
-        <a class="lp-text-link" href="./guide/ai-import.html"
-          >Set up AI import <span aria-hidden="true">↗</span></a
-        >
+        <div class="lp-dark-steps">
+          <div>
+            <h3>Discover exact DSL primitives</h3>
+            <p>Schema-backed <code>describe_dsl</code> exposes every room, arc wall, opening, roof, enum, and lint code on demand without bloated prompts.</p>
+          </div>
+          <div>
+            <h3>Compile &amp; verify atomically</h3>
+            <p>Every <code>execute_dsl</code> and drawing-import batch validates shared boundaries, runs reachability checks, and returns line-numbered diagnostics.</p>
+          </div>
+          <div>
+            <h3>Live browser bridge or headless CLI</h3>
+            <p>Watch edits land live in the editor tab and capture WebGL screenshots, or run <code>kerros-mcp</code> headlessly for automated pipelines and SVG/PDF output.</p>
+          </div>
+        </div>
+        <div class="lp-actions lp-dark-actions">
+          <a class="lp-button lp-button-light" href="./guide/mcp.html">
+            <span>MCP &amp; live bridge guide</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+          <a class="lp-text-link lp-link-light" href="./guide/ai-import.html">
+            <span>AI drawing import setup</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+        </div>
       </div>
-      <div class="lp-model-details">
-        <div>
-          <span>01</span>
-          <h3>Set the scale</h3>
-          <p>Supply a known width, depth or footprint area. Add the building type, floor count and instructions for the drawing.</p>
+      <div class="lp-mcp-console" aria-label="Kerros MCP tool catalog and session example">
+        <div class="lp-console-head">
+          <span>kerros-mcp · stdio + live bridge</span>
+          <span class="lp-console-status">7 tools · 2 resources</span>
         </div>
-        <div>
-          <span>02</span>
-          <h3>Follow every accepted edit</h3>
-          <p>Read activity and token usage in the sidebar. Inspect the SVG overlay in fullscreen while geometry checks validate each batch.</p>
-        </div>
-        <div>
-          <span>03</span>
-          <h3>Pause, review and continue</h3>
-          <p>Accepted changes save automatically. Return after a reload, make corrections and continue with the saved source and instructions.</p>
-        </div>
+        <pre class="lp-console-cmd"><code><span class="tk-muted">$</span> npm run mcp
+<span class="tk-ok">kerros-mcp</span> connected → bridge http://127.0.0.1:3001</code></pre>
+        <dl class="lp-tool-list">
+          <div><dt><code>describe_dsl</code></dt><dd>Inspect syntax clauses, enums &amp; templates by topic</dd></div>
+          <div><dt><code>execute_dsl</code></dt><dd>Compile DSL, check <code>expect</code> assertions &amp; update live scene</dd></div>
+          <div><dt><code>get_dsl</code></dt><dd>Read stored DSL or decompile visual edits back to code</dd></div>
+          <div><dt><code>apply_mutations</code></dt><dd>Apply transactional edits to walls, spaces &amp; openings</dd></div>
+          <div><dt><code>get_scene_info</code></dt><dd>Read net areas, vertical shafts, reachability &amp; lint warnings</dd></div>
+          <div><dt><code>render_view</code></dt><dd>Capture live 2D/3D browser PNG or architectural SVG</dd></div>
+        </dl>
       </div>
     </section>
     <section class="lp-model" aria-labelledby="lp-model-title">
       <div>
-        <p class="lp-eyebrow">A MODEL YOU CAN BUILD ON</p>
         <h2 id="lp-model-title">Keep spaces connected.<br>Keep your application yours.</h2>
         <p>
-          Walls share junctions. Spaces reference their boundaries. Doors belong to walls, and portals describe the
-          connections between spaces. The viewer builds its 3D surfaces from that model.
+          Walls share junctions. Spaces reference their boundaries. Doors belong to walls, and portals describe how
+          people move between rooms and floors. The 3D renderer, router, linter, and vector PDF exporter all read from
+          that single validated document.
         </p>
-        <a class="lp-text-link" href="./guide/geometry.html"
-          >Read the geometry guide <span aria-hidden="true">↗</span></a
-        >
+        <a class="lp-text-link" href="./guide/concepts.html">
+          <span>Read core concepts</span>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+            <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </a>
       </div>
       <div class="lp-model-details">
         <div>
-          <span>01</span>
-          <h3>Edit with confidence</h3>
+          <h3>Transactional geometry</h3>
           <p>
-            Lightweight drag previews stay responsive. Each drop is validated as a transaction; an invalid edit restores
-            the previous plan. Undo, redo and JSON export keep work recoverable.
+            Every drag drop, DSL compile, and AI batch validates atomically. Invalid edits roll back cleanly while undo,
+            redo, and portable JSON exports keep every project recoverable.
           </p>
         </div>
         <div>
-          <span>02</span>
-          <h3>Bring your live data</h3>
+          <h3>Host-owned live data</h3>
           <p>
-            Bind objects to host-owned feed IDs. Show device states and operate elevators through adapters while keeping
-            your business rules in your own application.
+            Bind spaces, doors, cameras, and elevators to your own feed IDs through host adapters while keeping
+            authentication, storage, and domain logic inside your app.
           </p>
         </div>
         <div>
-          <span>03</span>
-          <h3>Import and extend</h3>
+          <h3>Zero-dependency vector sheets</h3>
           <p>
-            Bring in CAD geometry, geospatial footprints and reference drawings. Customize the theme, icons and panels,
-            or use the schema without a browser.
+            Export ISO A3/A4/A2 multi-page PDFs, dimensioned SVGs, and AutoCAD R12 DXFs directly in the browser or
+            Node.js with seamless mitered &amp; unioned poché walls.
           </p>
         </div>
       </div>
     </section>
     <section class="lp-developers" aria-labelledby="lp-developer-title">
       <div>
-        <p class="lp-eyebrow">FOR DEVELOPERS</p>
         <h2 id="lp-developer-title">Use the parts you need.</h2>
-        <p>Four modules, from a framework-free model to a React editor and a Node.js import backend.</p>
+        <p>Four focused MIT packages—from a framework-free schema and DSL compiler to an embeddable React editor and Node.js AI/MCP backend.</p>
         <p class="lp-developer-setup">
-          Run the apps, documentation and import backend together with <code>make up</code>.
-          Claude imports use your own server-side API key.
+          Run the editor, viewer, documentation, and import backend together with <code>make up</code>, or embed any
+          package directly via npm.
         </p>
-        <a class="lp-text-link" href="./guide/development.html"
-          >Docker developer setup <span aria-hidden="true">↗</span></a
-        >
+        <a class="lp-text-link" href="./guide/development.html">
+          <span>Docker developer setup</span>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+            <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </a>
       </div>
       <div class="lp-packages">
-        <a href="./reference/schema.html"
-          ><code>@kerros/schema</code><span>Geometry, spaces, portals and routing</span><b aria-hidden="true">↗</b></a
-        ><a href="./reference/viewer.html"
-          ><code>@kerros/viewer</code><span>Embeddable 2D, 3D and POV viewing</span><b aria-hidden="true">↗</b></a
-        ><a href="./reference/editor.html"
-          ><code>@kerros/editor</code><span>Authoring, CAD conversion and SVG output</span><b aria-hidden="true">↗</b></a
-        ><a href="./reference/server.html"
-          ><code>@kerros/server</code><span>PDF/DWG extraction, OpenCV analysis and AI import</span><b aria-hidden="true">↗</b></a
-        >
+        <a href="./reference/schema.html">
+          <code>@kerros/schema</code>
+          <span>Data model, Floorplan DSL compiler, linter, routing &amp; PDF/SVG/DXF export</span>
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+        <a href="./reference/viewer.html">
+          <code>@kerros/viewer</code>
+          <span>Embeddable 2D, PBR 3D, and eye-level POV viewer with live status feeds</span>
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+        <a href="./reference/editor.html">
+          <code>@kerros/editor</code>
+          <span>Visual floor-plan authoring, resizable Code Mode DSL editor &amp; CAD import</span>
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+        <a href="./reference/server.html">
+          <code>@kerros/server</code>
+          <span>PDF/DWG extraction, OpenCV analysis, Claude AI import &amp; kerros-mcp server</span>
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
       </div>
     </section>
     <section class="lp-start">
-      <p class="lp-eyebrow">YOUR NEXT FLOOR STARTS HERE</p>
       <h2>Make room for your ideas.</h2>
+      <p>Open Olavinlinna in Code Mode, sketch on real map geometry, or read the Floorplan DSL documentation.</p>
       <div class="lp-actions">
-        <a class="lp-button" href="./app.html" target="_self">Open the editor <span aria-hidden="true">↗</span></a
-        ><a class="lp-text-link" href="./guide/getting-started.html"
-          >Integration guide <span aria-hidden="true">↗</span></a
-        >
+        <a class="lp-button" href="./app.html" target="_self">
+          <span>Open the editor</span>
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+            <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </a>
+        <a class="lp-button lp-secondary" href="./guide/dsl.html">
+          <span>Floorplan DSL docs</span>
+        </a>
+        <a class="lp-text-link" href="./guide/getting-started.html">
+          <span>Integration guide</span>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+            <path d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </a>
       </div>
     </section>
   </main>
   <footer class="lp-footer">
     <a class="lp-brand" href="./">kerros</a>
-    <p>Open-source indoor mapping. Released under the MIT License.</p>
-    <a href="https://github.com/kherrala/kerros">Source on GitHub ↗</a>
+    <p>Open-source indoor mapping &amp; Floorplan DSL. Released under the MIT License.</p>
+    <div class="lp-footer-links">
+      <a href="./guide/dsl.html">DSL Guide</a>
+      <a href="./guide/mcp.html">MCP</a>
+      <a href="./reference/dsl.html">API</a>
+      <a href="https://github.com/kherrala/kerros">GitHub</a>
+    </div>
   </footer>
 </div>

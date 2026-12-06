@@ -262,9 +262,21 @@ export default function ViewerWorkspace(props: FloorViewerProps) {
       else if (event.key.toLowerCase() === 'i') togglePanel('properties');
       else if (event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
         const floors = [...project.floors].sort((a, b) => a.elevation - b.elevation);
-        const i = floors.findIndex(f => f.id === floorId),
-          next = floors[i + (event.key === 'ArrowUp' ? 1 : -1)];
-        if (next) changeFloor(next.id);
+        const i = floors.findIndex(f => f.id === floorId);
+        const up = event.key === 'ArrowUp';
+        const next =
+          i < 0
+            ? up
+              ? undefined
+              : floors[floors.length - 1]?.id
+            : up
+              ? i === floors.length - 1
+                ? null
+                : floors[i + 1].id
+              : i > 0
+                ? floors[i - 1].id
+                : undefined;
+        if (next !== undefined) changeFloor(next);
       } else return;
       event.preventDefault();
     };

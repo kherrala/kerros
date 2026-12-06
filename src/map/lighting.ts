@@ -16,9 +16,9 @@
 import type { InteriorLight, Point } from '../model/types';
 export type { InteriorLight } from '../model/types';
 
-/** The sun at the top of its scale, before the air takes its cut. Strong enough to carve real
- *  sunlit vs. shadowed contrast across exterior facades and normal-mapped masonry. */
-const SUN_PEAK = 3.2;
+/** The sun at the top of its scale, before the air takes its cut. Strong enough to carve crisp
+ *  sunlit vs. cool-shadowed contrast across exterior facades and normal-mapped masonry. */
+const SUN_PEAK = 3.8;
 
 /** What a fully lit FLOOR sits at, all sources together, held across the day so the same storey
  *  reads the same at noon and at midnight — see `ambient`.
@@ -179,9 +179,9 @@ export const sunlight = (sun: Sun) => {
       [
         [-6, '#ffb083'],
         [2, '#ffc094'],
-        [10, '#ffdcb4'],
-        [25, '#fff1dc'],
-        [45, '#fff8ee'],
+        [10, '#ffdab0'],
+        [25, '#ffeed4'],
+        [45, '#fff6e8'],
       ],
       sun.altitude,
       blend,
@@ -278,8 +278,8 @@ export function ambient(sun: Sun, light: InteriorLight = DEFAULT_LIGHT) {
     sun.altitude,
     lerp,
   );
-  const hemisphere = lerp(0.28, 0.48, day),
-    environment = lerp(0.28, 0.52, day);
+  const hemisphere = lerp(0.24, 0.44, day),
+    environment = lerp(0.28, 0.62, day);
   // What the sky alone puts on a level surface: the beam foreshortened by its own angle, plus the
   // two diffuse terms. This is the number the ceiling has to make up.
   const daylight =
@@ -287,8 +287,8 @@ export function ambient(sun: Sun, light: InteriorLight = DEFAULT_LIGHT) {
   const lit = Math.max(0, Math.min(1, light.level));
   return {
     /** Hemisphere sky and ground colours, and its strength: the outdoor half. */
-    sky: blend('#7e9cc8', '#bdd8f7', day),
-    ground: blend('#383440', '#8f8472', day),
+    sky: blend('#6d8ec4', '#9ec5f2', day),
+    ground: blend('#34303a', '#7c6e5b', day),
     hemisphere,
     /** The image-based environment, for specular life on glass and metal. */
     environment,
