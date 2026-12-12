@@ -45,21 +45,28 @@ describe('door handing and opening side', () => {
   });
   it('preserves the mechanism through a document round trip and gives it the matching plan symbol', () => {
     const { p, door } = setup(37);
-    for (const doorType of ['hinged', 'sliding', 'double'] as const) {
+    for (const doorType of ['hinged', 'sliding', 'double', 'storefront', 'revolving', 'arch', 'vestibule'] as const) {
       door.doorType = doorType;
       validateProject(p);
       expect(JSON.parse(JSON.stringify(p)).objects.find((o: { id: string }) => o.id === door.id).doorType).toBe(
         doorType,
       );
-      expect(doorSymbol(p, door)).toHaveLength(doorType === 'double' ? 4 : doorType === 'sliding' ? 3 : 2);
-      if (doorType === 'double') {
+      const expectedSymbols =
+        doorType === 'double' || doorType === 'storefront'
+          ? 4
+          : doorType === 'sliding' || doorType === 'revolving' || doorType === 'vestibule'
+            ? 3
+            : 2;
+      expect(doorSymbol(p, door)).toHaveLength(expectedSymbols);
+      if (doorType === 'double' || doorType === 'storefront') {
         const leaves = doorLeaves(p, door);
         for (const leaf of leaves) {
           expect(leaf.tip(0)[0]).toBeCloseTo(0);
           expect(leaf.tip(0)[1]).toBeCloseTo(0);
         }
       }
-      if (doorType === 'sliding') expect(doorLeaves(p, door)).toEqual([]);
+      if (doorType === 'sliding' || doorType === 'revolving' || doorType === 'arch' || doorType === 'vestibule')
+        expect(doorLeaves(p, door)).toEqual([]);
     }
   });
   it('rejects malformed settings without changing the document', () => {
@@ -69,7 +76,7 @@ describe('door handing and opening side', () => {
       { doorSwing: 0 },
       { doorHinge: 'middle' },
       { kind: 'window', doorSwing: 1 },
-      { doorType: 'revolving' },
+      { doorType: 'drawbridge' },
       { kind: 'window', doorType: 'sliding' },
     ]) {
       expect(transact(p, d => Object.assign(d.objects.find(o => o.id === door.id)!, patch)).ok).toBe(false);

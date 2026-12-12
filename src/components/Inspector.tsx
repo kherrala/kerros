@@ -460,6 +460,10 @@ export function Inspector(props: InspectorProps) {
                         <option value="hinged">Hinged door</option>
                         <option value="sliding">Sliding door</option>
                         <option value="double">Double-leaf door</option>
+                        <option value="storefront">Glazed storefront portal</option>
+                        <option value="revolving">Revolving door</option>
+                        <option value="vestibule">Recessed vestibule portal</option>
+                        <option value="arch">Open arched portal</option>
                       </select>
                     </label>
                     <div className="field-grid">
@@ -467,7 +471,14 @@ export function Inspector(props: InspectorProps) {
                         <span>{object.doorType === 'sliding' ? 'Slide direction' : 'Door hinge'}</span>
                         <select
                           value={object.doorHinge ?? 'left'}
-                          disabled={!editing || object.doorType === 'double'}
+                          disabled={
+                            !editing ||
+                            object.doorType === 'double' ||
+                            object.doorType === 'storefront' ||
+                            object.doorType === 'revolving' ||
+                            object.doorType === 'vestibule' ||
+                            object.doorType === 'arch'
+                          }
                           onChange={e => update({ doorHinge: e.target.value as 'left' | 'right' })}
                         >
                           <option value="left">{object.doorType === 'sliding' ? 'Left' : 'Left-handed'}</option>

@@ -13,6 +13,10 @@ export interface DslDiagnostic {
 export interface DslCompileOptions {
   /** Reuse an existing project ID so live rebuilds keep persistence identity stable. */
   projectId?: string;
+  /** Optional custom building ID mapper (defaults to `b:${key}`). */
+  buildingId?: (key: string) => string;
+  /** Optional custom floor ID mapper (defaults to `f:${key}`). */
+  floorId?: (key: string) => string;
   /** Default WGS84 origin when the source omits `project { origin ... }`. */
   defaultOrigin?: [number, number] | [number, number, number];
   /** Default datum label when omitted. */

@@ -4,7 +4,7 @@
 import { emptyProject, geoOrigin } from '@kerros/schema';
 import type { Point, ProjectDocument } from '../../src/model/types';
 
-const FALLBACK_ORIGIN: Point = [24.946, 60.185];
+export const FALLBACK_ORIGIN: Point = [24.946, 60.185];
 const GPS_CACHE_KEY = 'kerros.lastGpsOrigin';
 
 export function cachedBrowserOrigin(): Point | null {

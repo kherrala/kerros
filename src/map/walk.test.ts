@@ -277,12 +277,11 @@ describe('what the keys do', () => {
   });
 });
 
-describe('walking the building that is actually drawn', () => {
+const demo = createDemo();
+describe.each(['floor-ground', 'floor-08'])('walking the building that is actually drawn on %s', floorId => {
   // The fixtures above are two rectangles and a gap. This is the real thing: the demo office floor's
   // own walls, doors, thicknesses and junction overruns. A collision that passes the fixtures and
   // then traps you in the room you started in passes nothing worth having.
-  const demo = createDemo();
-  const floorId = 'floor-08';
   const walls = wallPieces(demo, floorId, false)
     .filter(p => p.base < HEAD_ROOM)
     .map(p => p.ring);
@@ -320,7 +319,7 @@ describe('walking the building that is actually drawn', () => {
 
   it('has walls to walk into and doors to walk through', () => {
     expect(walls.length).toBeGreaterThan(100);
-    expect(doorways.length).toBeGreaterThan(10);
+    expect(doorways.length).toBeGreaterThanOrEqual(floorId === 'floor-ground' ? 11 : 8);
   });
 
   it('goes through a doorway rather than bouncing off the wall it is in', () => {
@@ -341,7 +340,8 @@ describe('walking the building that is actually drawn', () => {
   it('will not walk through the solid part of a wall', () => {
     // The other half of the same claim: a gap that lets everything through is not a wall. Aim at the
     // middle of each wall piece, a metre off its face, and check you are stopped by it.
-    const solid = walls.filter(r => r.length > 4).slice(0, 60);
+    const solid = walls.filter(r => r.length >= 4).slice(0, 60);
+    expect(solid).toHaveLength(60);
     const blocked = solid.filter(ring => {
       const cx = ring.slice(0, 4).reduce((s, p) => s + p[0], 0) / 4,
         cy = ring.slice(0, 4).reduce((s, p) => s + p[1], 0) / 4;

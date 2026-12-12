@@ -15,6 +15,9 @@ const SCALE: Record<SurfaceFinish, [number, number]> = {
   stone: [4.2, 2.2],
   plaster: [4.2, 4.2],
   timber: [3.6, 2.16],
+  concrete: [4.8, 3.2],
+  glass: [3.6, 3.6],
+  metal: [3.6, 3.2],
   veneer: [1, 2.2],
   oak: [3.6, 2.16],
   // Four columns and six rows of 150 mm square swimming-hall / bathroom tiles.
@@ -58,27 +61,28 @@ function noise(u: number, v: number, cells: number) {
   return (at(0, 0) * (1 - a) + at(1, 0) * a) * (1 - b) + (at(0, 1) * (1 - a) + at(1, 1) * a) * b;
 }
 
-const SIZE = 512;
-let sharedNoise: { grain: Float64Array; weather: Float64Array; fine: Float64Array } | undefined;
-function textureNoise() {
-  if (!sharedNoise) {
-    const grain = new Float64Array(SIZE * SIZE),
-      weather = new Float64Array(SIZE * SIZE),
-      fine = new Float64Array(SIZE * SIZE);
-    for (let y = 0; y < SIZE; y++)
-      for (let x = 0; x < SIZE; x++) {
-        const i = y * SIZE + x;
-        const u = x / SIZE,
-          v = y / SIZE;
+const noiseBySize = new Map<number, { grain: Float64Array; weather: Float64Array; fine: Float64Array }>();
+function textureNoise(size: number) {
+  let cached = noiseBySize.get(size);
+  if (!cached) {
+    const grain = new Float64Array(size * size),
+      weather = new Float64Array(size * size),
+      fine = new Float64Array(size * size);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const i = y * size + x;
+        const u = x / size,
+          v = y / size;
         grain[i] = hash(x, y);
         // Keep tile-baked noise at mid/high frequencies; low-frequency macro weathering is computed
         // aperiodically in world space so broad blotches never repeat across large walls or courtyards.
         weather[i] = noise(u, v, 10) * 0.45 + noise(u, v, 24) * 0.35 + noise(u, v, 52) * 0.2;
         fine[i] = noise(u, v, 28) * 0.55 + noise(u, v, 72) * 0.45;
       }
-    sharedNoise = { grain, weather, fine };
+    cached = { grain, weather, fine };
+    noiseBySize.set(size, cached);
   }
-  return sharedNoise;
+  return cached;
 }
 
 /** Convert a periodic scalar heightfield (0..1) into a crisp tangent-space RGB normal map via Sobel filter. */
@@ -121,6 +125,9 @@ const NORMAL_STRENGTH: Record<SurfaceFinish, number> = {
   roof: 2.2,
   oak: 1.3,
   timber: 1.6,
+  concrete: 1.2,
+  glass: 0.9,
+  metal: 1.4,
   terrazzo: 0.75,
   tile: 1.4,
   plaster: 0.5,
@@ -133,8 +140,10 @@ const NORMAL_STRENGTH: Record<SurfaceFinish, number> = {
 
 /** Separate RGB albedo, tangent-space normal, and roughness maps for tactile PBR rendering. */
 export function surfaceTextures(kind: SurfaceFinish) {
-  const size = SIZE;
-  const field = textureNoise();
+  // Keep 512² for fine coursed masonry (brick/stone) and 256² for broad/organic finishes that
+  // already carry world-space GPU anti-tiling detail — 4× faster lazy texture generation on floor switches.
+  const size = kind === 'brick' || kind === 'stone' ? 512 : 256;
+  const field = textureNoise(size);
   const canvases = Array.from({ length: 3 }, () => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
@@ -208,33 +217,33 @@ export function surfaceTextures(kind: SurfaceFinish) {
         const fu = fract(cell),
           fv = fract(v * rows);
         // Gentle hand-moulded edge irregularity (smooth low-freq wobble, zero pixel static)
-        const wobbleU = (weather - 0.5) * 0.008;
-        const wobbleV = (weather - 0.5) * 0.014;
-        const edgeU = Math.min(fu + wobbleU, 1 - fu - wobbleU) / 0.025;
-        const edgeV = Math.min(fv + wobbleV, 1 - fv - wobbleV) / 0.074;
+        const wobbleU = (weather - 0.5) * 0.005;
+        const wobbleV = (weather - 0.5) * 0.009;
+        const edgeU = Math.min(fu + wobbleU, 1 - fu - wobbleU) / 0.02;
+        const edgeV = Math.min(fv + wobbleV, 1 - fv - wobbleV) / 0.062;
         const edge = Math.min(edgeU, edgeV);
         const face = smooth(clamp01(edge));
-        const bevel = smooth(clamp01((edge - 0.35) * 0.42));
+        const bevel = smooth(clamp01((edge - 0.35) * 0.45));
         const v1 = hash(col + row * 13, row * 7) - 0.5;
         const v2 = hash(col * 11, row * 19) - 0.5;
-        // Subtle kiln-baked clay grain, sandy firing blotches & slightly darkened fired edges
-        const edgeBurn = (1 - bevel) * face * 0.055;
-        const clayGrain = (weather - 0.5) * 0.065 + (fine - 0.5) * 0.055 + (grain - 0.5) * 0.025;
-        const lum = 0.94 + v1 * 0.11 + clayGrain - edgeBurn;
-        r = lum * (1 + v2 * 0.05);
-        g = lum * (1 - Math.abs(v2) * 0.03);
-        b = lum * (1 - v2 * 0.06);
-        // Mortar colour is injected neutrally in the shader via faceMask (channel B) so red brick gets
-        // realistic pale grey-sand lime mortar instead of pink-red mortar. Overhang AO darkens the
-        // upper lip of each horizontal bed joint beneath the course above.
-        const topLipShadow = 1 - (1 - face) * (0.32 * smooth(clamp01(1 - fv / 0.14)));
-        cavityAo = (0.7 + 0.3 * (face * (0.88 + 0.12 * bevel))) * topLipShadow;
+        // Clean hand-moulded clay grain & gentle kiln chamfer without crushing wall brightness
+        const edgeBurn = (1 - bevel) * face * 0.032;
+        const clayGrain = (weather - 0.5) * 0.045 + (fine - 0.5) * 0.04 + (grain - 0.5) * 0.02;
+        const lum = Math.min(1, 0.97 + v1 * 0.075 + clayGrain - edgeBurn);
+        r = lum * (1 + v2 * 0.035);
+        g = lum * (1 - Math.abs(v2) * 0.02);
+        b = lum * (1 - v2 * 0.04);
+        // Mortar colour is injected neutrally in the shader via faceMask (channel B) so brick gets
+        // realistic pale grey-sand lime mortar instead of pink-red mortar. Overhang AO gently deepens
+        // the upper lip of each horizontal bed joint beneath the course above.
+        const topLipShadow = 1 - (1 - face) * (0.22 * smooth(clamp01(1 - fv / 0.12)));
+        cavityAo = (0.8 + 0.2 * (face * (0.9 + 0.1 * bevel))) * topLipShadow;
         faceMask = face;
         // Smooth, crisp hand-laid relief: subtle per-brick proudness + curved chamfered brick face
-        const proud = v1 * 0.07;
-        const pillow = Math.sin(fu * Math.PI) * Math.sin(fv * Math.PI) * 0.05;
-        relief = 0.1 + face * (0.58 + 0.2 * bevel + pillow + proud + (weather - 0.5) * 0.06 + (fine - 0.5) * 0.04);
-        roughness = (0.74 + weather * 0.12 + (fine - 0.5) * 0.06) * face + 0.97 * (1 - face);
+        const proud = v1 * 0.055;
+        const pillow = Math.sin(fu * Math.PI) * Math.sin(fv * Math.PI) * 0.045;
+        relief = 0.12 + face * (0.58 + 0.2 * bevel + pillow + proud + (weather - 0.5) * 0.05 + (fine - 0.5) * 0.035);
+        roughness = (0.68 + weather * 0.12 + (fine - 0.5) * 0.05) * face + 0.96 * (1 - face);
       } else if (kind === 'paving') {
         // Dressed courtyard flagstones (6 rows × 4/5 slabs matching the shader's exact slab grid)
         const rows = 6;
@@ -322,22 +331,27 @@ export function surfaceTextures(kind: SurfaceFinish) {
         relief = 0.55 + fibre * 0.04;
         roughness = 0.38 + weather * 0.1;
       } else if (kind === 'roof') {
-        // Architectural slate courses + standing-seam ribs (12 rows × 9 cols matching the shader's slate grid)
-        const cols = 9,
-          rows = 12;
-        const seamDist = Math.min(fract(u * cols), 1 - fract(u * cols));
-        const rib = smooth(clamp01(1 - seamDist / 0.024));
-        const courseV = fract(v * rows);
-        const courseRow = Math.floor(v * rows);
-        const slateCol = Math.floor(u * cols);
-        const step = smooth(clamp01(courseV / 0.045));
-        const tileVar = (hash(slateCol, courseRow) - 0.5) * 0.08;
-        const lum = (0.88 + tileVar + (weather - 0.5) * 0.05 + (fine - 0.5) * 0.04) * (0.78 + 0.22 * step) + rib * 0.12;
-        r = lum * 0.98;
-        g = lum * 0.99;
-        b = lum * 1.03;
-        relief = 0.2 + step * 0.42 + rib * 0.38 + (fine - 0.5) * 0.05;
-        roughness = clamp01(0.44 + weather * 0.14 - rib * 0.1);
+        // Architectural standing-seam patinated sheet metal (copper/zinc): crisp vertical seam ribs,
+        // subtle horizontal lock joints, per-sheet patina oxidation variation & silky metallic finish.
+        const cols = 6,
+          rows = 4;
+        const fu = fract(u * cols),
+          fv = fract(v * rows);
+        const seamDist = Math.min(fu, 1 - fu);
+        const rib = smooth(clamp01(1 - seamDist / 0.032));
+        const lockSeam = smooth(clamp01(fv / 0.03));
+        const sheetCol = Math.floor(u * cols);
+        const sheetRow = Math.floor(v * rows);
+        const sheetVar = (hash(sheetCol * 7 + 3, sheetRow * 11 + 5) - 0.5) * 0.11;
+        const patinaStreak = (weather - 0.5) * 0.09 + (fine - 0.5) * 0.05;
+        const lum = clamp01((0.92 + sheetVar + patinaStreak) * (0.86 + 0.14 * lockSeam) + rib * 0.11);
+        // Subtle verdigris oxidation colour shift between deeper bronze-teal seams and luminous seafoam faces
+        r = lum * (0.94 - rib * 0.06);
+        g = lum * (1.03 + patinaStreak * 0.15);
+        b = lum * (1.01 + rib * 0.04);
+        cavityAo = 0.84 + 0.16 * (1 - rib * 0.45) * (0.9 + 0.1 * lockSeam);
+        relief = 0.24 + lockSeam * 0.18 + rib * 0.54 + (weather - 0.5) * 0.06;
+        roughness = clamp01(0.38 + weather * 0.16 + (fine - 0.5) * 0.06 - rib * 0.1);
       } else if (kind === 'plaster') {
         // Fine trowelled mineral plaster; broad tonal variation comes from aperiodic world-space shading
         const trowel = (weather - 0.5) * 0.024 + (fine - 0.5) * 0.022;
@@ -383,6 +397,56 @@ export function surfaceTextures(kind: SurfaceFinish) {
         r = g = b = lum;
         relief = face * (0.42 + (fissure - 0.5) * 0.28) + (1 - face) * 0.86;
         roughness = 0.92 - (1 - face) * 0.26;
+      } else if (kind === 'concrete') {
+        // Architectural precast / board-formed concrete panels with crisp reveal joints & subtle mineral pitting
+        const pxCols = 2,
+          pxRows = 2;
+        const fu = fract(u * pxCols),
+          fv = fract(v * pxRows);
+        const edge = Math.min(Math.min(fu, 1 - fu), Math.min(fv, 1 - fv)) / 0.016;
+        const face = smooth(clamp01(edge));
+        const panelTone = (hash(Math.floor(u * pxCols), Math.floor(v * pxRows)) - 0.5) * 0.05;
+        const pore = (weather - 0.5) * 0.045 + (fine - 0.5) * 0.035 + (grain - 0.5) * 0.025;
+        const lum = (0.94 + panelTone + pore) * (0.82 + 0.18 * face);
+        r = g = b = lum;
+        relief = face * (0.56 + (fine - 0.5) * 0.16) + (1 - face) * 0.18;
+        roughness = 0.8 + weather * 0.1;
+        cavityAo = 0.74 + 0.26 * face;
+        faceMask = face;
+      } else if (kind === 'metal') {
+        // Satin architectural standing-rib / cassette metal facade cladding
+        const ribs = 8;
+        const fu = fract(u * ribs),
+          fv = fract(v * 2);
+        const ribSeam = smooth(clamp01(Math.min(fu, 1 - fu) / 0.06));
+        const horizSeam = smooth(clamp01(Math.min(fv, 1 - fv) / 0.02));
+        const face = ribSeam * horizSeam;
+        const brushed = (grain - 0.5) * 0.025 + Math.sin(u * ribs * Math.PI * 2) * 0.02;
+        const lum = (0.93 + brushed) * (0.76 + 0.24 * face);
+        r = g = b = lum;
+        relief = 0.35 + face * 0.42;
+        roughness = 0.34 + (1 - face) * 0.28 + weather * 0.06;
+        cavityAo = 0.72 + 0.28 * face;
+        faceMask = face;
+      } else if (kind === 'glass') {
+        // Modern curtain-wall glazing grid: dark anodized mullions & luminous reflective sky-tinted glass panes
+        const cols = 3,
+          rows = 2;
+        const fu = fract(u * cols),
+          fv = fract(v * rows);
+        const mX = smooth(clamp01(Math.min(fu, 1 - fu) / 0.036));
+        const mY = smooth(clamp01(Math.min(fv, 1 - fv) / 0.042));
+        const pane = mX * mY;
+        const spandrel = fv < 0.24 ? 0.65 : 1.0;
+        const skyGrad = 0.78 + 0.28 * fv + (weather - 0.5) * 0.08;
+        const paneTint = (hash(Math.floor(u * cols), Math.floor(v * rows)) - 0.5) * 0.07;
+        r = pane * (0.64 * skyGrad * spandrel + paneTint) + (1 - pane) * 0.22;
+        g = pane * (0.8 * skyGrad * spandrel + paneTint) + (1 - pane) * 0.23;
+        b = pane * (0.94 * skyGrad * spandrel + paneTint) + (1 - pane) * 0.25;
+        relief = pane * 0.25 + (1 - pane) * 0.88;
+        roughness = pane * 0.14 + (1 - pane) * 0.45;
+        cavityAo = 0.8 + 0.2 * pane;
+        faceMask = pane;
       }
 
       const px = idx * 4;

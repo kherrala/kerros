@@ -74,6 +74,86 @@ describe('Kerros DSL compiler', () => {
     expect(lintProject(res.project)).toEqual([]);
   });
 
+  it('expands a perimeter into the same walls and windows as explicit edges, including courtyard walls', () => {
+    const build = (walls: string, windows: string) =>
+      compileDsl(`
+      floor f1 {
+        room hall polygon (0,0) (12,0) (12,8) (3,8) (0,6) independent
+        hole in hall at (4,2) size 3m x 3m
+        ${walls}
+        door entry on shell_e1 at 60% width 1.5m
+        ${windows}
+      }
+    `);
+    const style = 'thickness 0.4m height 3m material brick color "#956047"';
+    const bays = 'bay 3m width 1.4m height 2m';
+    const compact = build(`wall shell around hall ${style}`, `windows "Bays" on shell ${bays} min-edge 4m`);
+    const explicit = build(
+      [
+        'shell_e0 (0,0) (12,0)',
+        'shell_e1 (12,0) (12,8)',
+        'shell_e2 (12,8) (3,8)',
+        'shell_e3 (3,8) (0,6)',
+        'shell_e4 (0,6) (0,0)',
+        'shell_h0_0 (4,2) (7,2)',
+        'shell_h0_1 (7,2) (7,5)',
+        'shell_h0_2 (7,5) (4,5)',
+        'shell_h0_3 (4,5) (4,2)',
+      ]
+        .map(edge => `wall ${edge} ${style}`)
+        .join('\n'),
+      [0, 1, 2, 4].map(i => `windows "Bays" on shell_e${i} ${bays}`).join('\n'),
+    );
+    if (!compact.ok || !explicit.ok) throw Error(JSON.stringify([compact.diagnostics, explicit.diagnostics]));
+    expect(compact.symbols).toEqual(explicit.symbols);
+    expect(compact.project.junctions).toEqual(explicit.project.junctions);
+    expect(compact.project.barriers).toEqual(explicit.project.barriers);
+    expect(compact.project.objects).toEqual(explicit.project.objects);
+  });
+
+  it('carries floor and point loop variables through templates and restores outer bindings', () => {
+    const res = compileDsl(`
+      let x = 10
+      template lamps(id) {
+        for i, x, y in (1, 2) (x - 3, 5) {
+          object light "{id}_lamp_{i}" "Lamp {i}" at (x, y) mount level + 1m
+        }
+      }
+      for level in 2..4 {
+        floor "f{level}" "Level {level}" elevation (level - 1) * 4m height 4m code "{level}" {
+          room "hall_{level}" at (0,0) size x x 8m ceiling level independent
+          use lamps("f{level}")
+        }
+      }
+    `);
+    if (!res.ok) throw Error(JSON.stringify(res.diagnostics));
+    expect(res.project.floors.map(f => [f.id, f.name, f.elevation, f.code])).toEqual(
+      [2, 3, 4].map(n => [`f:f${n}`, `Level ${n}`, (n - 1) * 4, String(n)]),
+    );
+    for (const n of [2, 3, 4]) {
+      const objects = res.project.objects.filter(o => o.floorId === `f:f${n}`);
+      expect(objects[0]).toMatchObject({ width: 10, ceilingHeight: n });
+      expect(objects[1].light?.mountHeight).toBe(n + 1);
+      expect(objects.slice(1).map(o => [o.id, o.position])).toEqual([
+        [`o:f${n}:f${n}_lamp_0`, [1, 2]],
+        [`o:f${n}:f${n}_lamp_1`, [7, 5]],
+      ]);
+    }
+  });
+
+  it('rejects invalid perimeter hosts and ambiguous point variables', () => {
+    for (const [statement, code] of [
+      ['wall shell around missing', 'E_PERIMETER_ROOM'],
+      ['wall shell around hall (0,0) (1,1)', 'E_POLYLINE'],
+      ['for i, i, y in (0,0) {}', 'E_SYNTAX'],
+      ['door entry on shell min-edge 4m', 'E_SYNTAX'],
+    ]) {
+      const result = compileDsl(`floor f {\n${statement}\n}`);
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics.some(d => d.code === code)).toBe(true);
+    }
+  });
+
   it('produces deterministic entity IDs across repeated compilations', () => {
     const src = DSL_TEMPLATES.apartment.source;
     const a = compileDsl(src, { projectId: 'fixed-id' });
@@ -176,5 +256,58 @@ describe('Kerros DSL compiler', () => {
 
     expect(describeProject(second.project).spaceCount).toBe(describeProject(first.project).spaceCount);
     expect(describeProject(second.project).totalAreaM2).toBeCloseTo(describeProject(first.project).totalAreaM2, 0);
+  });
+
+  it('deduplicates repeated multi-floor shells, bay windows, and interior grids when decompiling', () => {
+    const floors = Array.from(
+      { length: 6 },
+      (_, idx) => `
+      floor f${idx + 1} "Level ${idx + 1}" building tower elevation ${idx * 3.5}m height 3.5m {
+        use tower_shell("f${idx + 1}", 3.35m)
+        room r${idx + 1} "Floor ${idx + 1}" polygon (0, 0) (30, 0) (30, 20) (15, 22) (0, 20) material oak independent
+        windows "Facade bay" on "f${idx + 1}_e0" bay 3.8m width 1.8m height 2.0m
+        windows "Facade bay" on "f${idx + 1}_e2" bay 3.8m width 1.8m height 2.0m
+        fixture column c${idx + 1}_1 "Structural Column" at (8, 8) size 0.5m x 0.5m height 3.35m color "#dad5cb"
+        fixture column c${idx + 1}_2 "Structural Column" at (22, 8) size 0.5m x 0.5m height 3.35m color "#dad5cb"
+        object light l${idx + 1}_1 "Ceiling Luminaire" at (15, 10) kelvin 3400 intensity 48 range 16m mount 3.1m
+      }`,
+    ).join('\n');
+    const src = `
+      project "Tower" { origin (24.94, 60.17) }
+      building tower "Tower" exterior plaster
+      template tower_shell(id, h) {
+        wall "{id}_e0" (0, 0) (30, 0) thickness 0.4m height h material plaster color "#e0d8c8"
+        wall "{id}_e1" (30, 0) (30, 20) thickness 0.4m height h material plaster color "#e0d8c8"
+        wall "{id}_e2" (30, 20) (0, 20) thickness 0.4m height h material plaster color "#e0d8c8"
+        wall "{id}_e3" (0, 20) (0, 0) thickness 0.4m height h material plaster color "#e0d8c8"
+      }
+      ${floors}
+      roof on tower floor f6 color "#6a747c" {
+        section polygon (0, 0) (30, 0) (30, 20) (0, 20) ridge (4, 10) (26, 10) eave 21m peak 24.5m material zinc color "#6a747c"
+      }
+    `;
+    const first = compileDsl(src);
+    expect(first.ok, first.diagnostics.map(d => d.message).join('\n')).toBe(true);
+    if (!first.ok) return;
+
+    const dsl = projectToDsl(first.project);
+    // Bay windows collapsed (not exploded into 80+ individual `window` lines)
+    expect(dsl).toContain('windows "Facade bay"');
+    expect(dsl.match(/^\s+window\b/gm) ?? []).toHaveLength(0);
+    // Repeated walls, floorplate, windows, and interior columns/lights hoisted into templates
+    expect(dsl).toContain('template tower_shell(');
+    expect(dsl).toContain('template tower_floorplate(');
+    expect(dsl).toContain('template tower_windows(');
+    expect(dsl).toContain('template tower_interior(');
+    // Roof preserved
+    expect(dsl).toContain('roof on tower');
+
+    const second = compileDsl(dsl);
+    expect(second.ok, second.diagnostics.map(d => d.message).join('\n')).toBe(true);
+    if (!second.ok) return;
+    expect(second.project.objects.filter(o => o.kind === 'window')).toHaveLength(
+      first.project.objects.filter(o => o.kind === 'window').length,
+    );
+    expect(second.project.buildings[0].roof?.sections).toHaveLength(1);
   });
 });

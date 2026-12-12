@@ -61,10 +61,11 @@ describe('demo projects', () => {
     );
     // Routing rides it the way it runs and no other way: the edges it threads are directed, and a
     // descending escalator's point from the upper landing to the lower one.
-    const floorOf = (nodeId: string) => p.navNodes!.find(n => n.id === nodeId)!.floorId;
-    const at = (id: string) => p.floors.find(f => f.id === floorOf(id))!.elevation;
+    const floorOf = new Map(p.navNodes!.map(n => [n.id, n.floorId]));
+    const names = new Map(p.objects.map(o => [o.id, o.name]));
+    const at = (id: string) => p.floors.find(f => f.id === floorOf.get(id))!.elevation;
     for (const escalator of bank) {
-      const edges = p.navEdges!.filter(e => p.objects.find(o => o.id === e.objectId)?.name === escalator.name);
+      const edges = p.navEdges!.filter(e => e.objectId && names.get(e.objectId) === escalator.name);
       expect(edges.length).toBeGreaterThan(0);
       for (const edge of edges) {
         expect(edge.directed).toBe(true);

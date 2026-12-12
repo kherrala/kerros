@@ -34,6 +34,8 @@ export interface ProjectStmt {
   excavation?: boolean;
   coverage?: boolean;
   lighting?: 'auto' | 'day' | 'evening';
+  cameraBearing?: Expr;
+  cameraPitch?: Expr;
   datum?: string;
   description?: string;
   initial?: string;
@@ -108,11 +110,29 @@ export interface LetStmt {
   column: number;
 }
 
+export interface BuildingPartStmt {
+  kind: 'part';
+  id: string;
+  name?: string;
+  building?: string;
+  shape: { mode: 'polygon'; points: PointExpr[] } | { mode: 'rect'; at: PointExpr; width: Expr; depth: Expr };
+  base?: Expr;
+  height: Expr;
+  material?: string;
+  color?: string;
+  metadata?: Record<string, string | number>;
+  line: number;
+  column: number;
+}
+
 export interface BuildingStmt {
   kind: 'building';
   id: string;
   name?: string;
   exterior?: string;
+  sourceId?: string | number;
+  metadata?: Record<string, string | number>;
+  parts?: BuildingPartStmt[];
   line: number;
   column: number;
 }
@@ -165,6 +185,7 @@ export interface RoomStmt {
   separatedBy?: 'wall' | 'boundary';
   openSides: Side[];
   independent?: boolean;
+  spans?: string[];
   ambience?: { preset: string; level?: Expr };
   line: number;
   column: number;
@@ -177,6 +198,7 @@ export type LinearStep =
 export interface LinearStmt {
   kind: 'wall' | 'fence' | 'boundary';
   id?: string;
+  around?: string;
   steps: LinearStep[];
   closed: boolean;
   thickness?: Expr;
@@ -209,9 +231,15 @@ export interface OpeningStmt {
   width?: Expr;
   height?: Expr;
   sill?: Expr;
-  doorType?: 'hinged' | 'sliding' | 'double';
+  bay?: Expr;
+  minEdge?: Expr;
+  margin?: Expr;
+  color?: string;
+  doorType?: 'hinged' | 'sliding' | 'double' | 'storefront' | 'revolving' | 'arch' | 'vestibule';
   doorHinge?: 'left' | 'right';
   doorSwing?: 'in' | 'out' | 'left' | 'right' | 1 | -1 | { into: string };
+  wheelchair?: 'yes' | 'limited' | 'no';
+  access?: string;
   line: number;
   column: number;
 }
@@ -304,9 +332,21 @@ export interface PortalStmt {
   column: number;
 }
 
+interface PointLoop {
+  kind: 'points';
+  index: string;
+  x: string;
+  y: string;
+  points: PointExpr[];
+  body: FloorItem[];
+  line: number;
+  column: number;
+}
+
 export type FloorItem =
   | LetStmt
   | GridStmt
+  | PointLoop
   | ForStmt<FloorItem>
   | IfStmt<FloorItem>
   | UseStmt
@@ -319,23 +359,42 @@ export type FloorItem =
   | SlopeStmt
   | HoleStmt;
 
+export type RoofMaterialKeyword = 'roof' | 'glass' | 'brick' | 'stone' | 'copper' | 'zinc' | 'tile' | 'slate' | 'metal';
+
 export type RoofSectionItem =
   | {
-      kind: 'cone';
-      at: PointExpr;
-      radius: Expr;
+      kind: 'cone' | 'dome' | 'onion';
+      at?: PointExpr;
+      radius?: Expr;
+      shape?: { mode: 'polygon'; points: PointExpr[] } | { mode: 'rect'; at: PointExpr; width: Expr; depth: Expr };
       eave: Expr;
       peak: Expr;
       segments?: Expr;
+      material?: RoofMaterialKeyword;
+      color?: string;
+      line: number;
+      column: number;
+    }
+  | {
+      kind: 'skillion';
+      shape: { mode: 'polygon'; points: PointExpr[] } | { mode: 'rect'; at: PointExpr; width: Expr; depth: Expr };
+      direction?: Expr;
+      ridge?: [PointExpr, PointExpr];
+      eave: Expr;
+      peak: Expr;
+      material?: RoofMaterialKeyword;
+      color?: string;
       line: number;
       column: number;
     }
   | {
       kind: 'section';
       shape: { mode: 'polygon'; points: PointExpr[] } | { mode: 'rect'; at: PointExpr; width: Expr; depth: Expr };
-      ridge: [PointExpr, PointExpr];
+      ridge?: [PointExpr, PointExpr];
       eave: Expr;
       peak: Expr;
+      material?: RoofMaterialKeyword;
+      color?: string;
       line: number;
       column: number;
     };
@@ -356,6 +415,7 @@ export type TopItem =
   | GridStmt
   | TemplateStmt
   | BuildingStmt
+  | BuildingPartStmt
   | FloorStmt
   | RoofStmt
   | ForStmt<TopItem>
@@ -370,6 +430,17 @@ export interface ParsedProgram {
 }
 
 const SIDES = /*#__PURE__*/ new Set<string>(['north', 'south', 'east', 'west']);
+const ROOF_MATERIAL_SET = /*#__PURE__*/ new Set<string>([
+  'roof',
+  'glass',
+  'brick',
+  'stone',
+  'copper',
+  'zinc',
+  'tile',
+  'slate',
+  'metal',
+]);
 const RELATIONS = /*#__PURE__*/ new Set<string>([
   'right-of',
   'east-of',
@@ -625,6 +696,21 @@ export function parseDsl(source: string): ParsedProgram {
           const lm = expectIdent('auto, day, or evening');
           if (lm && (lm.text === 'auto' || lm.text === 'day' || lm.text === 'evening')) stmt.lighting = lm.text;
           else if (lm) error('E_INVALID_VALUE', `Lighting must be 'auto', 'day', or 'evening', got '${lm.text}'.`, lm);
+        } else if (atIdent('camera')) {
+          next();
+          while (!atStmtEnd()) {
+            if (atIdent('bearing')) {
+              next();
+              stmt.cameraBearing = parseExpr() ?? undefined;
+            } else if (atIdent('pitch')) {
+              next();
+              stmt.cameraPitch = parseExpr() ?? undefined;
+            } else {
+              error('E_UNKNOWN_PROP', `Unknown camera clause '${peek().text}'. Use 'bearing' or 'pitch'.`);
+              recoverLine();
+              break;
+            }
+          }
         } else if (
           atIdent('city-buildings') ||
           atIdent('cadastre') ||
@@ -667,6 +753,102 @@ export function parseDsl(source: string): ParsedProgram {
     return stmt;
   };
 
+  const parseMetaPairs = (target: Record<string, string | number>) => {
+    while (!atStmtEnd()) {
+      const k = expectStringOrIdent('metadata key');
+      if (!k) break;
+      if (at('number')) {
+        const n = Number(next().text);
+        if (Number.isFinite(n)) target[k] = n;
+      } else {
+        const v = expectStringOrIdent('metadata value');
+        if (v !== null) target[k] = v;
+      }
+    }
+  };
+
+  const parseSourceId = (): string | number | undefined => {
+    if (atIdent('basemap')) next();
+    if (at('number')) {
+      const n = Number(next().text);
+      return Number.isFinite(n) ? n : undefined;
+    }
+    return expectStringOrIdent('basemap source id') ?? undefined;
+  };
+
+  const parseBuildingPart = (defaultBuilding?: string): BuildingPartStmt | null => {
+    const kw = next();
+    const idTok = expectIdent('part id');
+    if (!idTok) return null;
+    let name: string | undefined;
+    if (at('string')) name = next().text;
+    let building = defaultBuilding;
+    let shape: BuildingPartStmt['shape'] | null = null;
+    let base: Expr | undefined;
+    let height: Expr | null = null;
+    let material: string | undefined;
+    let color: string | undefined;
+    const metadata: Record<string, string | number> = {};
+    while (!atStmtEnd()) {
+      if (atIdent('on') || atIdent('building')) {
+        next();
+        building = expectStringOrIdent('building id') ?? undefined;
+      } else if (atIdent('polygon')) {
+        next();
+        const pts: PointExpr[] = [];
+        while (at('lparen')) {
+          const p = parsePoint();
+          if (p) pts.push(p);
+        }
+        if (pts.length >= 3) shape = { mode: 'polygon', points: pts };
+        else error('E_POLYGON', 'A building part polygon requires at least 3 points.', kw);
+      } else if (atIdent('at')) {
+        next();
+        const atPt = parsePoint();
+        if (atIdent('size')) next();
+        const sz = parseSize();
+        if (atPt && sz) shape = { mode: 'rect', at: atPt, width: sz.width, depth: sz.depth };
+      } else if (atIdent('base') || atIdent('elevation') || atIdent('min-height')) {
+        next();
+        base = parseExpr() ?? undefined;
+      } else if (atIdent('height')) {
+        next();
+        height = parseExpr();
+      } else if (atIdent('material')) {
+        next();
+        material = expectStringOrIdent('material')?.toLowerCase();
+      } else if (atIdent('color')) {
+        next();
+        color = expectStringOrIdent('color') ?? undefined;
+      } else if (atIdent('meta')) {
+        next();
+        parseMetaPairs(metadata);
+      } else {
+        error('E_UNKNOWN_PROP', `Unknown part property '${peek().text}'.`);
+        recoverLine();
+        break;
+      }
+    }
+    if (!shape || !height) {
+      error('E_SYNTAX', `Building part '${idTok.text}' requires polygon/at+size and height.`, kw);
+      return null;
+    }
+    return {
+      kind: 'part',
+      id: idTok.text,
+      name,
+      building,
+      shape,
+      base,
+      height,
+      material,
+      color,
+      ...(Object.keys(metadata).length ? { metadata } : {}),
+      line: kw.line,
+      column: kw.column,
+    };
+  };
+
   const parseBuilding = (): BuildingStmt | null => {
     const kw = next();
     const id = expectIdent('building id');
@@ -677,6 +859,9 @@ export function parseDsl(source: string): ParsedProgram {
       if (atIdent('exterior')) {
         next();
         stmt.exterior = expectStringOrIdent('exterior preset') ?? undefined;
+      } else if (atIdent('source')) {
+        next();
+        stmt.sourceId = parseSourceId();
       } else {
         error('E_UNKNOWN_PROP', `Unknown building property '${peek().text}'.`);
         recoverLine();
@@ -694,6 +879,19 @@ export function parseDsl(source: string): ParsedProgram {
         } else if (atIdent('name')) {
           next();
           stmt.name = expectStringOrIdent('building name') ?? undefined;
+        } else if (atIdent('source')) {
+          next();
+          stmt.sourceId = parseSourceId();
+        } else if (atIdent('meta')) {
+          next();
+          if (!stmt.metadata) stmt.metadata = {};
+          parseMetaPairs(stmt.metadata);
+        } else if (atIdent('part')) {
+          const part = parseBuildingPart(id.text);
+          if (part) {
+            if (!stmt.parts) stmt.parts = [];
+            stmt.parts.push(part);
+          }
         } else {
           error('E_UNKNOWN_PROP', `Unknown building property '${peek().text}'.`);
           recoverLine();
@@ -724,6 +922,7 @@ export function parseDsl(source: string): ParsedProgram {
     let separatedBy: 'wall' | 'boundary' | undefined;
     const openSides: Side[] = [];
     let independent = false;
+    let spans: string[] | undefined;
     let ambience: { preset: string; level?: Expr } | undefined;
 
     while (!atStmtEnd()) {
@@ -831,7 +1030,7 @@ export function parseDsl(source: string): ParsedProgram {
         ceilingHeight = parseExpr() ?? undefined;
       } else if (atIdent('material')) {
         next();
-        material = expectStringOrIdent('material')?.toLowerCase();
+        material = expectStringOrIdent('material') ?? undefined;
       } else if (atIdent('color')) {
         next();
         color = expectStringOrIdent('color') ?? undefined;
@@ -853,6 +1052,9 @@ export function parseDsl(source: string): ParsedProgram {
       } else if (atIdent('independent')) {
         next();
         independent = true;
+      } else if (atIdent('spans')) {
+        next();
+        spans = parseIdentList();
       } else if (atIdent('ambience')) {
         next();
         const preset = expectStringOrIdent('ambience preset');
@@ -886,6 +1088,7 @@ export function parseDsl(source: string): ParsedProgram {
       separatedBy,
       openSides,
       independent: independent || undefined,
+      ...(spans?.length ? { spans } : {}),
       ambience,
       line: kw.line,
       column: kw.column,
@@ -900,6 +1103,11 @@ export function parseDsl(source: string): ParsedProgram {
       at('string')
     ) {
       id = next().text;
+    }
+    let around: string | undefined;
+    if (kind === 'wall' && id && atIdent('around')) {
+      next();
+      around = expectStringOrIdent('room id') ?? undefined;
     }
     const steps: LinearStep[] = [];
     let closed = false;
@@ -1013,11 +1221,15 @@ export function parseDsl(source: string): ParsedProgram {
       expect('rbrace', "'}'");
     }
 
-    if (steps.length < 2) {
+    if (around && (steps.length || closed)) {
+      error('E_POLYLINE', 'A wall around a room already follows its closed outline.', kw);
+      return null;
+    }
+    if (!around && steps.length < 2) {
       error('E_POLYLINE', `A ${kind} requires at least 2 points.`, kw);
       return null;
     }
-    return { kind, id, steps, closed, thickness, height, material, color, line: kw.line, column: kw.column };
+    return { kind, id, around, steps, closed, thickness, height, material, color, line: kw.line, column: kw.column };
   };
 
   const parseOpening = (kind: 'door' | 'window' | 'gate'): OpeningStmt | null => {
@@ -1038,9 +1250,15 @@ export function parseDsl(source: string): ParsedProgram {
     let width: Expr | undefined;
     let height: Expr | undefined;
     let sill: Expr | undefined;
+    let bay: Expr | undefined;
+    let minEdge: Expr | undefined;
+    let margin: Expr | undefined;
+    let color: string | undefined;
     let doorType: OpeningStmt['doorType'];
     let doorHinge: OpeningStmt['doorHinge'];
     let doorSwing: OpeningStmt['doorSwing'];
+    let wheelchair: OpeningStmt['wheelchair'];
+    let access: string | undefined;
 
     while (!atStmtEnd()) {
       if (atIdent('on')) {
@@ -1080,10 +1298,32 @@ export function parseDsl(source: string): ParsedProgram {
       } else if (atIdent('sill')) {
         next();
         sill = parseExpr() ?? undefined;
+      } else if (atIdent('bay')) {
+        next();
+        bay = parseExpr() ?? undefined;
+      } else if (atIdent('min-edge')) {
+        next();
+        minEdge = parseExpr() ?? undefined;
+      } else if (atIdent('margin')) {
+        next();
+        margin = parseExpr() ?? undefined;
+      } else if (atIdent('color')) {
+        next();
+        color = expectStringOrIdent('hex color') ?? undefined;
       } else if (atIdent('type')) {
         next();
-        const t = expectIdent('hinged, sliding, or double');
-        if (t && (t.text === 'hinged' || t.text === 'sliding' || t.text === 'double')) doorType = t.text;
+        const t = expectIdent('hinged, sliding, double, storefront, revolving, arch, or vestibule');
+        if (
+          t &&
+          (t.text === 'hinged' ||
+            t.text === 'sliding' ||
+            t.text === 'double' ||
+            t.text === 'storefront' ||
+            t.text === 'revolving' ||
+            t.text === 'arch' ||
+            t.text === 'vestibule')
+        )
+          doorType = t.text;
         else if (t) error('E_INVALID_VALUE', `Invalid door type '${t.text}'.`, t);
       } else if (atIdent('hinge')) {
         next();
@@ -1110,6 +1350,17 @@ export function parseDsl(source: string): ParsedProgram {
             error('E_INVALID_VALUE', `Invalid door swing '${s.text}'.`, s);
           }
         }
+      } else if (atIdent('wheelchair')) {
+        next();
+        const w = expectIdent('yes, limited, or no');
+        if (w && (w.text === 'yes' || w.text === 'limited' || w.text === 'no')) {
+          wheelchair = w.text;
+        } else if (w) {
+          error('E_INVALID_VALUE', `wheelchair must be yes, limited, or no, got '${w.text}'.`, w);
+        }
+      } else if (atIdent('access')) {
+        next();
+        access = expectStringOrIdent('access level') ?? undefined;
       } else {
         error('E_UNKNOWN_PROP', `Unknown ${kind} clause '${peek().text}'.`);
         recoverLine();
@@ -1119,6 +1370,10 @@ export function parseDsl(source: string): ParsedProgram {
 
     if (!host) {
       error('E_MISSING_HOST', `${kind} must specify 'on <room>.<side>' or 'on <wallId>'.`, kw);
+      return null;
+    }
+    if (minEdge && (kind !== 'window' || !bay || !('wall' in host))) {
+      error('E_SYNTAX', 'min-edge requires bay windows on a named wall.', kw);
       return null;
     }
     if (!offset) {
@@ -1133,9 +1388,15 @@ export function parseDsl(source: string): ParsedProgram {
       width,
       height,
       sill,
+      bay,
+      minEdge,
+      margin,
+      color,
       doorType,
       doorHinge,
       doorSwing,
+      ...(wheelchair ? { wheelchair } : {}),
+      ...(access ? { access } : {}),
       line: kw.line,
       column: kw.column,
     };
@@ -1483,7 +1744,7 @@ export function parseDsl(source: string): ParsedProgram {
   const parseHole = (): HoleStmt | null => {
     const kw = next();
     if (atIdent('in')) next();
-    const room = expectIdent('room id');
+    const room = expectStringOrIdent('room id');
     if (!room) return null;
     if (atIdent('at')) {
       next();
@@ -1493,7 +1754,7 @@ export function parseDsl(source: string): ParsedProgram {
       if (!pt || !sz) return null;
       return {
         kind: 'hole',
-        room: room.text,
+        room,
         shape: { mode: 'rect', at: pt, width: sz.width, depth: sz.depth },
         line: kw.line,
         column: kw.column,
@@ -1510,7 +1771,7 @@ export function parseDsl(source: string): ParsedProgram {
         error('E_POLYGON', 'A hole polygon requires at least 3 points.', kw);
         return null;
       }
-      return { kind: 'hole', room: room.text, shape: { mode: 'polygon', points }, line: kw.line, column: kw.column };
+      return { kind: 'hole', room, shape: { mode: 'polygon', points }, line: kw.line, column: kw.column };
     }
     error('E_SYNTAX', "Expected 'at (x,y) size WxD' or 'polygon (...)' for hole.");
     return null;
@@ -1522,8 +1783,10 @@ export function parseDsl(source: string): ParsedProgram {
     while (!at('rbrace') && !at('eof')) {
       skipNewlines();
       if (at('rbrace') || at('eof')) break;
+      const before = pos;
       const item = parseBodyItem();
       if (item) body.push(item);
+      if (pos === before) recoverLine();
       if (at('newline')) next();
     }
     expect('rbrace', "'}'");
@@ -1608,6 +1871,33 @@ export function parseDsl(source: string): ParsedProgram {
     return { kind: 'use', name: name.text, args, line: kw.line, column: kw.column };
   };
 
+  const parsePointLoop = (): PointLoop | null => {
+    const kw = next();
+    const index = expectIdent('point index');
+    expect('comma', "','");
+    const x = expectIdent('x variable');
+    expect('comma', "','");
+    const y = expectIdent('y variable');
+    if (!index || !x || !y) return null;
+    if (new Set([index.text, x.text, y.text]).size !== 3)
+      error('E_SYNTAX', 'Point loop variables must be distinct.', kw);
+    if (!atIdent('in')) {
+      error('E_SYNTAX', "Expected 'in' before point list.");
+      return null;
+    }
+    next();
+    const points: PointExpr[] = [];
+    while (at('lparen')) {
+      const point = parsePoint();
+      if (!point) return null;
+      points.push(point);
+    }
+    if (!points.length) error('E_SYNTAX', 'Expected at least one (x, y) point.', kw);
+    if (points.length > 500) error('E_LOOP_LIMIT', 'Point loop exceeds maximum 500 iterations.', kw);
+    const body = parseBlock(parseFloorItem);
+    return { kind: 'points', index: index.text, x: x.text, y: y.text, points, body, line: kw.line, column: kw.column };
+  };
+
   const parseFloorItem = (): FloorItem | null => {
     const tok = peek();
     if (tok.kind !== 'ident') {
@@ -1621,7 +1911,7 @@ export function parseDsl(source: string): ParsedProgram {
       case 'grid':
         return parseGrid();
       case 'for':
-        return parseFor(parseFloorItem);
+        return peek(2).kind === 'comma' ? parsePointLoop() : parseFor(parseFloorItem);
       case 'if':
         return parseIf(parseFloorItem);
       case 'use':
@@ -1639,6 +1929,7 @@ export function parseDsl(source: string): ParsedProgram {
       case 'door':
         return parseOpening('door');
       case 'window':
+      case 'windows':
         return parseOpening('window');
       case 'gate':
         return parseOpening('gate');
@@ -1668,9 +1959,9 @@ export function parseDsl(source: string): ParsedProgram {
     let id: string | null = null;
     let name: string | undefined;
     if (!isSite) {
-      const idTok = expectIdent('floor id');
-      if (!idTok) return null;
-      id = idTok.text;
+      const idStr = expectStringOrIdent('floor id');
+      if (!idStr) return null;
+      id = idStr;
       if (at('string')) name = next().text;
     }
     let building: string | undefined;
@@ -1971,21 +2262,39 @@ export function parseDsl(source: string): ParsedProgram {
       skipNewlines();
       if (at('rbrace') || at('eof')) break;
       const tok = peek();
-      if (atIdent('cone')) {
-        next();
-        let atPt: PointExpr | null = null;
-        let radius: Expr | null = null;
+      if (atIdent('cone') || atIdent('dome') || atIdent('onion')) {
+        const radialKind = next().text as 'cone' | 'dome' | 'onion';
+        let atPt: PointExpr | undefined;
+        let radius: Expr | undefined;
+        let shape: Extract<RoofSectionItem, { kind: 'section' }>['shape'] | undefined;
         let eave: Expr | null = null;
         let peak: Expr | null = null;
         let segments: Expr | undefined;
+        let material: RoofMaterialKeyword | undefined;
+        let secColor: string | undefined;
         while (!atStmtEnd()) {
-          if (atIdent('at')) {
+          if (atIdent('polygon')) {
             next();
-            atPt = parsePoint();
+            const pts: PointExpr[] = [];
+            while (at('lparen')) {
+              const p = parsePoint();
+              if (p) pts.push(p);
+            }
+            if (pts.length >= 3) shape = { mode: 'polygon', points: pts };
+          } else if (atIdent('at')) {
+            next();
+            const pt = parsePoint();
+            if (atIdent('size')) {
+              next();
+              const sz = parseSize();
+              if (pt && sz) shape = { mode: 'rect', at: pt, width: sz.width, depth: sz.depth };
+            } else if (pt) {
+              atPt = pt;
+            }
           } else if (atIdent('radius') || atIdent('r')) {
             next();
-            radius = parseExpr();
-          } else if (atIdent('eave')) {
+            radius = parseExpr() ?? undefined;
+          } else if (atIdent('eave') || atIdent('elevation')) {
             next();
             eave = parseExpr();
           } else if (atIdent('peak')) {
@@ -1994,23 +2303,124 @@ export function parseDsl(source: string): ParsedProgram {
           } else if (atIdent('segments')) {
             next();
             segments = parseExpr() ?? undefined;
+          } else if (atIdent('material')) {
+            next();
+            const m = expectIdent('roof material');
+            if (m && ROOF_MATERIAL_SET.has(m.text)) {
+              material = m.text as RoofMaterialKeyword;
+            } else if (m) {
+              error('E_INVALID_VALUE', `Unknown roof material '${m.text}'.`, m);
+            }
+          } else if (atIdent('color')) {
+            next();
+            secColor = expectStringOrIdent('roof section hex color') ?? undefined;
           } else {
-            error('E_UNKNOWN_PROP', `Unknown roof cone clause '${peek().text}'.`);
+            error('E_UNKNOWN_PROP', `Unknown roof ${radialKind} clause '${peek().text}'.`);
             recoverLine();
             break;
           }
         }
-        if (atPt && radius && eave && peak) {
-          sections.push({ kind: 'cone', at: atPt, radius, eave, peak, segments, line: tok.line, column: tok.column });
+        if (((atPt && radius) || shape) && eave && peak) {
+          sections.push({
+            kind: radialKind,
+            at: atPt,
+            radius,
+            shape,
+            eave,
+            peak,
+            segments,
+            material,
+            color: secColor,
+            line: tok.line,
+            column: tok.column,
+          });
         } else {
-          error('E_SYNTAX', 'Roof cone requires at (x,y), radius, eave, and peak.', tok);
+          error(
+            'E_SYNTAX',
+            `Roof ${radialKind} requires at (x,y) radius <len> (or polygon/at+size), eave, and peak.`,
+            tok,
+          );
         }
-      } else if (atIdent('section')) {
+      } else if (atIdent('skillion')) {
         next();
-        let shape: Extract<RoofSectionItem, { kind: 'section' }>['shape'] | null = null;
-        let ridge: [PointExpr, PointExpr] | null = null;
+        let shape: Extract<RoofSectionItem, { kind: 'skillion' }>['shape'] | null = null;
+        let direction: Expr | undefined;
+        let ridge: [PointExpr, PointExpr] | undefined;
         let eave: Expr | null = null;
         let peak: Expr | null = null;
+        let material: RoofMaterialKeyword | undefined;
+        let secColor: string | undefined;
+        while (!atStmtEnd()) {
+          if (atIdent('polygon')) {
+            next();
+            const pts: PointExpr[] = [];
+            while (at('lparen')) {
+              const p = parsePoint();
+              if (p) pts.push(p);
+            }
+            if (pts.length >= 3) shape = { mode: 'polygon', points: pts };
+          } else if (atIdent('at')) {
+            next();
+            const atPt = parsePoint();
+            if (atIdent('size')) next();
+            const sz = parseSize();
+            if (atPt && sz) shape = { mode: 'rect', at: atPt, width: sz.width, depth: sz.depth };
+          } else if (atIdent('direction')) {
+            next();
+            direction = parseExpr() ?? undefined;
+          } else if (atIdent('ridge')) {
+            next();
+            const r0 = parsePoint();
+            const r1 = parsePoint();
+            if (r0 && r1) ridge = [r0, r1];
+          } else if (atIdent('eave') || atIdent('elevation')) {
+            next();
+            eave = parseExpr();
+          } else if (atIdent('peak')) {
+            next();
+            peak = parseExpr();
+          } else if (atIdent('material')) {
+            next();
+            const m = expectIdent('roof material');
+            if (m && ROOF_MATERIAL_SET.has(m.text)) {
+              material = m.text as RoofMaterialKeyword;
+            } else if (m) {
+              error('E_INVALID_VALUE', `Unknown roof material '${m.text}'.`, m);
+            }
+          } else if (atIdent('color')) {
+            next();
+            secColor = expectStringOrIdent('roof section hex color') ?? undefined;
+          } else {
+            error('E_UNKNOWN_PROP', `Unknown roof skillion clause '${peek().text}'.`);
+            recoverLine();
+            break;
+          }
+        }
+        if (shape && eave && peak) {
+          sections.push({
+            kind: 'skillion',
+            shape,
+            direction,
+            ridge,
+            eave,
+            peak,
+            material,
+            color: secColor,
+            line: tok.line,
+            column: tok.column,
+          });
+        } else {
+          error('E_SYNTAX', 'Roof skillion requires polygon/at+size, eave, and peak.', tok);
+        }
+      } else if (atIdent('section') || atIdent('deck')) {
+        const isDeck = atIdent('deck');
+        next();
+        let shape: Extract<RoofSectionItem, { kind: 'section' }>['shape'] | null = null;
+        let ridge: [PointExpr, PointExpr] | undefined;
+        let eave: Expr | null = null;
+        let peak: Expr | null = null;
+        let material: RoofMaterialKeyword | undefined;
+        let secColor: string | undefined;
         while (!atStmtEnd()) {
           if (atIdent('polygon')) {
             next();
@@ -2035,25 +2445,57 @@ export function parseDsl(source: string): ParsedProgram {
             const r0 = parsePoint();
             const r1 = parsePoint();
             if (r0 && r1) ridge = [r0, r1];
-          } else if (atIdent('eave')) {
+          } else if (atIdent('eave') || atIdent('elevation')) {
             next();
             eave = parseExpr();
           } else if (atIdent('peak')) {
             next();
             peak = parseExpr();
+          } else if (atIdent('material')) {
+            next();
+            const m = expectIdent('roof material');
+            if (m && ROOF_MATERIAL_SET.has(m.text)) {
+              material = m.text as RoofMaterialKeyword;
+            } else if (m) {
+              error('E_INVALID_VALUE', `Unknown roof material '${m.text}'.`, m);
+            }
+          } else if (atIdent('color')) {
+            next();
+            secColor = expectStringOrIdent('roof section hex color') ?? undefined;
           } else {
-            error('E_UNKNOWN_PROP', `Unknown roof section clause '${peek().text}'.`);
+            error('E_UNKNOWN_PROP', `Unknown roof ${isDeck ? 'deck' : 'section'} clause '${peek().text}'.`);
             recoverLine();
             break;
           }
         }
-        if (shape && ridge && eave && peak) {
-          sections.push({ kind: 'section', shape, ridge, eave, peak, line: tok.line, column: tok.column });
+        if (isDeck && eave && !peak) peak = eave;
+        if (shape && (ridge || isDeck) && eave && peak) {
+          sections.push({
+            kind: 'section',
+            shape,
+            ridge,
+            eave,
+            peak,
+            material,
+            color: secColor,
+            line: tok.line,
+            column: tok.column,
+          });
         } else {
-          error('E_SYNTAX', 'Roof section requires polygon/at+size, apex/ridge, eave, and peak.', tok);
+          error(
+            'E_SYNTAX',
+            isDeck
+              ? 'Roof deck requires polygon/at+size and eave/elevation.'
+              : 'Roof section requires polygon/at+size, apex/ridge, eave, and peak.',
+            tok,
+          );
         }
       } else {
-        error('E_SYNTAX', `Expected 'cone' or 'section' inside roof block, got '${tok.text}'.`, tok);
+        error(
+          'E_SYNTAX',
+          `Expected 'cone', 'dome', 'onion', 'skillion', 'section', or 'deck' inside roof block, got '${tok.text}'.`,
+          tok,
+        );
         recoverLine();
       }
       if (at('newline')) next();
@@ -2080,6 +2522,8 @@ export function parseDsl(source: string): ParsedProgram {
         return parseTemplate();
       case 'building':
         return parseBuilding();
+      case 'part':
+        return parseBuildingPart();
       case 'roof':
         return parseRoof();
       case 'floor':

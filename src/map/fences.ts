@@ -32,16 +32,37 @@ export function fenceGeometry(a: Point, b: Point, ring: Ring, base: number, heig
     }
   };
   const width = end - start,
-    post = Math.min(thickness, 0.065, width / 2),
-    rail = Math.min(0.05, height / 4);
+    architectural = height <= 1.25 && thickness <= 0.12,
+    post = Math.min(thickness, architectural ? 0.055 : 0.065, width / 2),
+    rail = Math.min(architectural ? 0.048 : 0.05, height / 4);
   if (width > 0 && height > 0) {
-    for (const z of [rail / 2 + Math.min(0.08, height / 4), height - rail / 2])
-      add((start + end) / 2, z, width, thickness, rail);
-    const bays = Math.max(1, Math.ceil(width / 1.2));
-    for (let i = 0; i <= bays; i++) add(start + post / 2 + ((width - post) * i) / bays, height / 2, post, post, height);
-    const pickets = Math.max(1, Math.ceil(width / 0.13));
-    for (let i = 1; i < pickets; i++)
-      add(start + (width * i) / pickets, height / 2, Math.min(0.018, post), Math.min(0.025, thickness), height - rail);
+    if (architectural) {
+      // Nordic architectural balustrade: warm bronze handrail, Art Deco upper rail, sleek base shoe,
+      // and clean wide-spaced vertical stanchions (zero black chain-link aliasing).
+      add((start + end) / 2, rail / 2 + 0.04, width, thickness * 0.9, rail * 0.9);
+      add((start + end) / 2, height - rail * 2.4, width, thickness * 0.65, rail * 0.55);
+      add((start + end) / 2, height - rail / 2, width, thickness * 1.18, rail * 1.15);
+      const bays = Math.max(1, Math.ceil(width / 1.5));
+      for (let i = 0; i <= bays; i++)
+        add(start + post / 2 + ((width - post) * i) / bays, height / 2, post, post, height);
+      const pickets = Math.max(1, Math.ceil(width / 0.48));
+      for (let i = 1; i < pickets; i++) add(start + (width * i) / pickets, height / 2, 0.022, 0.024, height - rail);
+    } else {
+      for (const z of [rail / 2 + Math.min(0.08, height / 4), height - rail / 2])
+        add((start + end) / 2, z, width, thickness, rail);
+      const bays = Math.max(1, Math.ceil(width / 1.2));
+      for (let i = 0; i <= bays; i++)
+        add(start + post / 2 + ((width - post) * i) / bays, height / 2, post, post, height);
+      const pickets = Math.max(1, Math.ceil(width / 0.13));
+      for (let i = 1; i < pickets; i++)
+        add(
+          start + (width * i) / pickets,
+          height / 2,
+          Math.min(0.018, post),
+          Math.min(0.025, thickness),
+          height - rail,
+        );
+    }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));

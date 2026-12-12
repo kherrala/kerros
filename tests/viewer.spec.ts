@@ -70,13 +70,13 @@ test('the viewer opens a browser-saved project, switches floors and enters 3D wi
   await expect(page.locator('.map-wrap')).toHaveAttribute('data-scene', 'ready');
   // Scoped to the sidebar because zone overlays on the map expose buttons with the same names.
   const floor = (name: RegExp) => page.locator('.sidebar').getByRole('button', { name });
-  await expect(floor(/Herkku food market/)).toBeVisible();
+  await expect(floor(/Food Market Herkku/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Active floor', exact: true })).toHaveAttribute(
     'data-value',
     'floor-08',
   );
-  await floor(/Herkku food market/).click();
-  await expect(floor(/Herkku food market/)).toHaveClass(/active/);
+  await floor(/Food Market Herkku/).click();
+  await expect(floor(/Food Market Herkku/)).toHaveClass(/active/);
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await expect(page.locator('.map-wrap')).toHaveClass(/perspective/);
   await expect(page.getByTestId('map-canvas')).toBeVisible();

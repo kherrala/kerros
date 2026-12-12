@@ -493,8 +493,41 @@ function drawFloorPage(
             X(pEnd[0] - nx * halfT * 0.4),
             Y(pEnd[1] - ny * halfT * 0.4),
           );
+        } else if (o.doorType === 'revolving') {
+          const mid: Point = [(pStart[0] + pEnd[0]) / 2, (pStart[1] + pEnd[1]) / 2];
+          const rM = Math.max(0.85, Math.min(o.width * 0.45, 1.45));
+          p.lineWidth(0.9);
+          p.arc(X(mid[0]), Y(mid[1]), rM * scale, 0, Math.PI * 2);
+          p.line(X(mid[0] - ux * rM), Y(mid[1] - uy * rM), X(mid[0] + ux * rM), Y(mid[1] + uy * rM));
+          p.line(X(mid[0] - nx * rM), Y(mid[1] - ny * rM), X(mid[0] + nx * rM), Y(mid[1] + ny * rM));
+        } else if (o.doorType === 'arch') {
+          p.save();
+          p.dash([2.5, 2]);
+          p.lineWidth(0.6);
+          p.line(
+            X(pStart[0] + nx * halfT),
+            Y(pStart[1] + ny * halfT),
+            X(pEnd[0] + nx * halfT),
+            Y(pEnd[1] + ny * halfT),
+          );
+          p.line(
+            X(pStart[0] - nx * halfT),
+            Y(pStart[1] - ny * halfT),
+            X(pEnd[0] - nx * halfT),
+            Y(pEnd[1] - ny * halfT),
+          );
+          p.restore();
+        } else if (o.doorType === 'vestibule') {
+          const depth = Math.max(1.2, Math.min(2.2, o.width * 0.28));
+          const r1: Point = [pStart[0] - nx * swingSign * depth, pStart[1] - ny * swingSign * depth];
+          const r2: Point = [pEnd[0] - nx * swingSign * depth, pEnd[1] - ny * swingSign * depth];
+          p.lineWidth(1.0);
+          p.line(X(pStart[0]), Y(pStart[1]), X(r1[0]), Y(r1[1]));
+          p.line(X(r1[0]), Y(r1[1]), X(r2[0]), Y(r2[1]));
+          p.line(X(r2[0]), Y(r2[1]), X(pEnd[0]), Y(pEnd[1]));
         } else {
-          const leaf = o.doorType === 'double' ? o.width / 2 : o.width;
+          const leaf =
+            o.doorType === 'storefront' ? Math.min(o.width / 2, 1.35) : o.doorType === 'double' ? o.width / 2 : o.width;
           const rPt = leaf * scale;
           const emitLeaf = (hinge: Point, latch: Point) => {
             const tip: Point = [hinge[0] + nx * swingSign * leaf, hinge[1] + ny * swingSign * leaf];
@@ -510,10 +543,10 @@ function drawFloorPage(
             p.arc(X(hinge[0]), Y(hinge[1]), rPt, a1, a2);
             p.restore();
           };
-          if (o.doorType === 'double') {
+          if (o.doorType === 'double' || o.doorType === 'storefront') {
             const mid: Point = [(pStart[0] + pEnd[0]) / 2, (pStart[1] + pEnd[1]) / 2];
-            emitLeaf(pStart, mid);
-            emitLeaf(pEnd, mid);
+            emitLeaf([mid[0] - ux * leaf, mid[1] - uy * leaf], mid);
+            emitLeaf([mid[0] + ux * leaf, mid[1] + uy * leaf], mid);
           } else {
             emitLeaf(hingeRight ? pEnd : pStart, hingeRight ? pStart : pEnd);
           }

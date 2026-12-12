@@ -239,7 +239,7 @@ export class FloorProgramme {
             thickness: 0.16,
             height: object.height,
             material: 'plaster',
-            color: '#d9d8cf',
+            color: '#f0ede6',
           });
       }
     }
@@ -315,7 +315,7 @@ export class FloorProgramme {
             depth: 1.1,
             height: spec.use === 'retail' ? 1.15 : 0.75,
             rotation: angle,
-            color: spec.use === 'retail' ? '#c8bb9f' : '#c9c3b6',
+            color: spec.use === 'retail' ? '#bfa882' : spec.use === 'lounge' ? '#6d7882' : '#a88962',
           });
           p.objects.push(item);
           count++;

@@ -1,5 +1,4 @@
 import {
-  addBarrier,
   barrierEnds,
   centroid,
   closeRing,
@@ -28,6 +27,7 @@ import {
   isArea,
   type AmbiencePreset,
   type Building,
+  type BuildingPart,
   type Floor,
   type MaterialKind,
   type ModelKind,
@@ -42,6 +42,7 @@ import { transact } from '../model/validate';
 import { describeProject, lintProject } from './analyze';
 import {
   parseDsl,
+  type BuildingPartStmt,
   type CondExpr,
   type ExpectStmt,
   type Expr,
@@ -72,6 +73,9 @@ const MATERIALS = /*#__PURE__*/ new Set<string>([
   'stone',
   'plaster',
   'timber',
+  'concrete',
+  'glass',
+  'metal',
   'oak',
   'tile',
   'terrazzo',
@@ -97,6 +101,11 @@ const MODELS = /*#__PURE__*/ new Set<string>([
   'chimney',
   'vent',
   'post',
+  'column',
+  'canopy',
+  'sign',
+  'clock',
+  'vitrine',
 ]);
 const STAIR_MODELS = /*#__PURE__*/ new Set<string>(['straight', 'switchback', 'dogleg', 'spiral', 'escalator']);
 const DOOR_SIDES = /*#__PURE__*/ new Set<string>(['front', 'back', 'left', 'right']);
@@ -119,6 +128,7 @@ const AMBIENCE_SET = /*#__PURE__*/ new Set<string>(AMBIENCE_PRESETS);
 type Scope = Map<string, number | string>;
 
 interface ResolvedRoom {
+  scope: Scope;
   stmt: RoomStmt;
   id: string;
   key: string;
@@ -353,6 +363,11 @@ const MODEL_DEFAULT_SIZE: Record<string, [number, number, number]> = {
   chimney: [0.9, 0.9, 2.4],
   vent: [0.8, 0.8, 0.6],
   post: [0.25, 0.25, 3.0],
+  column: [0.75, 0.75, 4.0],
+  canopy: [8.0, 2.8, 0.38],
+  sign: [6.0, 0.2, 0.9],
+  clock: [0.95, 0.34, 0.95],
+  vitrine: [2.8, 1.2, 1.15],
 };
 
 function evalCond(cond: CondExpr, scope: Scope, diagnostics: DslDiagnostic[]): boolean {
@@ -523,7 +538,12 @@ function resolveRoomAnchor(
   return { position: [maxX - wallInset - depth / 2, minY + alongDist], rotation: explicitRotation ?? 90 };
 }
 
-function expandTopItems(items: TopItem[], scope: Scope, diagnostics: DslDiagnostic[]): TopItem[] {
+function expandTopItems(
+  items: TopItem[],
+  scope: Scope,
+  diagnostics: DslDiagnostic[],
+  floorScopes: Map<FloorStmt, Scope>,
+): TopItem[] {
   const out: TopItem[] = [];
   for (const item of items) {
     if (item.kind === 'let') {
@@ -533,7 +553,7 @@ function expandTopItems(items: TopItem[], scope: Scope, diagnostics: DslDiagnost
     }
     if (item.kind === 'if') {
       const branch = evalCond(item.cond, scope, diagnostics) ? item.thenBody : item.elseBody;
-      out.push(...expandTopItems(branch, new Map(scope), diagnostics));
+      out.push(...expandTopItems(branch, new Map(scope), diagnostics, floorScopes));
       continue;
     }
     if (item.kind === 'for') {
@@ -552,11 +572,17 @@ function expandTopItems(items: TopItem[], scope: Scope, diagnostics: DslDiagnost
       for (let i = start; i <= end; i++) {
         const inner = new Map(scope);
         inner.set(item.variable, i);
-        out.push(...expandTopItems(item.body, inner, diagnostics));
+        out.push(...expandTopItems(item.body, inner, diagnostics, floorScopes));
       }
       continue;
     }
-    out.push(item);
+    // Every iteration shares an AST. Give each floor a separate identity and keep
+    // its lexical bindings for both the header and the later geometry passes.
+    if (item.kind === 'floor') {
+      const floor = { ...item, id: item.id === null ? null : interpolate(item.id, scope) };
+      floorScopes.set(floor, scope);
+      out.push(floor);
+    } else out.push(item);
   }
   return out;
 }
@@ -621,6 +647,17 @@ function expandFloorItems(
       out.push(...expandFloorItems(tpl.body, inner, templates, diagnostics, depth + 1));
       continue;
     }
+    if (item.kind === 'points') {
+      for (const [index, pt] of item.points.entries()) {
+        const [x, y] = evalPoint(pt, scope, diagnostics);
+        const inner = new Map(scope);
+        inner.set(item.index, index);
+        inner.set(item.x, x);
+        inner.set(item.y, y);
+        out.push(...expandFloorItems(item.body, inner, templates, diagnostics, depth));
+      }
+      continue;
+    }
     if (item.kind === 'for') {
       const start = Math.round(evalNum(item.from, scope, diagnostics, 0));
       const end = Math.round(evalNum(item.to, scope, diagnostics, -1));
@@ -655,7 +692,8 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
   }
 
   const rootScope: Scope = new Map();
-  const topItems = expandTopItems(parsed.items, rootScope, diagnostics);
+  const floorScopes = new Map<FloorStmt, Scope>();
+  const topItems = expandTopItems(parsed.items, rootScope, diagnostics, floorScopes);
   if (diagnostics.some(d => d.severity === 'error')) {
     return { ok: false, diagnostics };
   }
@@ -710,6 +748,9 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
     if (projectStmt.excavation !== undefined) vd.excavation = projectStmt.excavation;
     if (projectStmt.coverage !== undefined) vd.coverage = projectStmt.coverage;
     if (projectStmt.lighting !== undefined) vd.lighting = projectStmt.lighting;
+    if (projectStmt.cameraBearing !== undefined)
+      vd.bearing = evalNum(projectStmt.cameraBearing, rootScope, diagnostics, 0);
+    if (projectStmt.cameraPitch !== undefined) vd.pitch = evalNum(projectStmt.cameraPitch, rootScope, diagnostics, 50);
     if (Object.keys(vd).length) base.viewDefaults = vd;
   }
 
@@ -724,6 +765,7 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
 
   // Collect buildings and floors
   const buildingStmts = topItems.filter(i => i.kind === 'building');
+  const partStmts = topItems.filter((i): i is BuildingPartStmt => i.kind === 'part');
   const floorStmts = topItems.filter((i): i is FloorStmt => i.kind === 'floor');
   const zoneStmts = topItems.filter((i): i is ZoneStmt => i.kind === 'zone');
   const portalStmts = topItems.filter((i): i is PortalStmt => i.kind === 'portal');
@@ -731,11 +773,14 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
   const expectStmts = topItems.filter((i): i is ExpectStmt => i.kind === 'expect');
 
   const buildings: Building[] = [];
+  const allPartStmts: BuildingPartStmt[] = [...partStmts];
   if (buildingStmts.length) {
     for (const b of buildingStmts) {
-      const id = `b:${b.id}`;
+      const id = options.buildingId ? options.buildingId(b.id) : `b:${b.id}`;
       symbols.buildings[b.id] = id;
       const building: Building = { id, name: b.name ? interpolate(b.name, rootScope) : humanizeId(b.id) };
+      if (b.sourceId !== undefined) building.sourceId = b.sourceId;
+      if (b.metadata && Object.keys(b.metadata).length) building.metadata = { ...b.metadata };
       if (b.exterior) {
         if (Object.hasOwn(EXTERIOR_PRESETS, b.exterior)) {
           building.exteriorPreset = b.exterior as ExteriorPreset;
@@ -749,6 +794,7 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
           });
         }
       }
+      if (b.parts?.length) allPartStmts.push(...b.parts);
       buildings.push(building);
     }
   } else {
@@ -757,14 +803,56 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
   }
 
   const defaultBuildingId = buildings[0].id;
+  for (const ps of allPartStmts) {
+    const bId = ps.building ? symbols.buildings[interpolate(ps.building, rootScope)] : defaultBuildingId;
+    const building = buildings.find(b => b.id === bId);
+    if (!building) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'E_UNKNOWN_BUILDING',
+        message: `Building part '${ps.id}' references unknown building '${ps.building}'.`,
+        line: ps.line,
+        column: ps.column,
+      });
+      continue;
+    }
+    let footprint: Ring;
+    if (ps.shape.mode === 'polygon') {
+      footprint = closeRing(ps.shape.points.map(p => evalPoint(p, rootScope, diagnostics)));
+    } else {
+      const [x, y] = evalPoint(ps.shape.at, rootScope, diagnostics);
+      const w = evalNum(ps.shape.width, rootScope, diagnostics, 4);
+      const d = evalNum(ps.shape.depth, rootScope, diagnostics, 4);
+      footprint = closeRing([
+        [x, y],
+        [x + w, y],
+        [x + w, y + d],
+        [x, y + d],
+      ]);
+    }
+    const baseElev = ps.base ? evalNum(ps.base, rootScope, diagnostics, 0) : 0;
+    const height = Math.max(0.2, evalNum(ps.height, rootScope, diagnostics, 3.2));
+    const part: BuildingPart = {
+      id: `bp:${ps.id}`,
+      name: ps.name ? interpolate(ps.name, rootScope) : humanizeId(ps.id),
+      footprint,
+      base: baseElev,
+      height,
+      ...(ps.material && MATERIALS.has(ps.material) ? { material: ps.material as MaterialKind } : {}),
+      ...(ps.color ? { color: ps.color } : {}),
+      ...(ps.metadata ? { metadata: { ...ps.metadata } } : {}),
+    };
+    building.parts = [...(building.parts ?? []), part];
+  }
   const floors: Floor[] = [];
   const namedFloors = floorStmts.filter(f => f.id !== null);
   let nextElevation = 0;
 
   if (namedFloors.length) {
     for (const f of namedFloors) {
+      const scope = floorScopes.get(f)!;
       const key = f.id!;
-      const id = `f:${key}`;
+      const id = options.floorId ? options.floorId(key) : `f:${key}`;
       if (symbols.floors[key]) {
         diagnostics.push({
           severity: 'error',
@@ -786,23 +874,23 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
           column: f.column,
         });
       }
-      const height = f.height ? evalNum(f.height, rootScope, diagnostics, defaultFloorHeight) : defaultFloorHeight;
-      const elevation = f.elevation ? evalNum(f.elevation, rootScope, diagnostics, nextElevation) : nextElevation;
+      const height = f.height ? evalNum(f.height, scope, diagnostics, defaultFloorHeight) : defaultFloorHeight;
+      const elevation = f.elevation ? evalNum(f.elevation, scope, diagnostics, nextElevation) : nextElevation;
       nextElevation = elevation + height;
 
       const floor: Floor = {
         id,
         buildingId: bId ?? defaultBuildingId,
-        name: f.name ? interpolate(f.name, rootScope) : humanizeId(key),
+        name: f.name ? interpolate(f.name, scope) : humanizeId(key),
         elevation,
         height,
         ...(f.mezzanine ? { mezzanine: true } : {}),
-        ...(f.code ? { code: interpolate(f.code, rootScope) } : {}),
+        ...(f.code ? { code: interpolate(f.code, scope) } : {}),
       };
       if (f.light) {
         floor.light = {
-          kelvin: evalNum(f.light.kelvin, rootScope, diagnostics, 4000),
-          level: evalNum(f.light.level, rootScope, diagnostics, 0.8),
+          kelvin: evalNum(f.light.kelvin, scope, diagnostics, 4000),
+          level: evalNum(f.light.level, scope, diagnostics, 0.8),
           ...(f.light.tint ? { tint: f.light.tint } : {}),
         };
       }
@@ -810,7 +898,7 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
         if (AMBIENCE_SET.has(f.ambience.preset)) {
           floor.ambience = {
             preset: f.ambience.preset as AmbiencePreset,
-            ...(f.ambience.level ? { level: evalNum(f.ambience.level, rootScope, diagnostics, 1) } : {}),
+            ...(f.ambience.level ? { level: evalNum(f.ambience.level, scope, diagnostics, 1) } : {}),
           };
         } else {
           diagnostics.push({
@@ -868,28 +956,49 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
     for (const sec of r.sections) {
       const eave = evalNum(sec.eave, rootScope, diagnostics, 3.2);
       const peak = evalNum(sec.peak, rootScope, diagnostics, eave + 2);
-      if (sec.kind === 'cone') {
-        const [cx, cy] = evalPoint(sec.at, rootScope, diagnostics);
-        const radius = Math.max(0.2, evalNum(sec.radius, rootScope, diagnostics, 3));
-        const segs = Math.max(
-          6,
-          Math.min(48, Math.round(sec.segments ? evalNum(sec.segments, rootScope, diagnostics, 16) : 16)),
-        );
-        const pts: Point[] = [];
-        for (let k = 0; k < segs; k++) {
-          const ang = (k / segs) * Math.PI * 2;
-          pts.push([cx + Math.cos(ang) * radius, cy + Math.sin(ang) * radius]);
+      if (sec.kind === 'cone' || sec.kind === 'dome' || sec.kind === 'onion') {
+        let footprint: Ring;
+        let center: Point;
+        if (sec.shape) {
+          if (sec.shape.mode === 'polygon') {
+            footprint = closeRing(sec.shape.points.map(p => evalPoint(p, rootScope, diagnostics)));
+          } else {
+            const [x, y] = evalPoint(sec.shape.at, rootScope, diagnostics);
+            const w = evalNum(sec.shape.width, rootScope, diagnostics, 4);
+            const d = evalNum(sec.shape.depth, rootScope, diagnostics, 4);
+            footprint = closeRing([
+              [x, y],
+              [x + w, y],
+              [x + w, y + d],
+              [x, y + d],
+            ]);
+          }
+          center = centroid(openRing(footprint));
+        } else {
+          const [cx, cy] = evalPoint(sec.at!, rootScope, diagnostics);
+          center = [cx, cy];
+          const radius = Math.max(0.2, evalNum(sec.radius!, rootScope, diagnostics, 3));
+          const segs = Math.max(
+            6,
+            Math.min(48, Math.round(sec.segments ? evalNum(sec.segments, rootScope, diagnostics, 20) : 20)),
+          );
+          const pts: Point[] = [];
+          for (let k = 0; k < segs; k++) {
+            const ang = (k / segs) * Math.PI * 2;
+            pts.push([cx + Math.cos(ang) * radius, cy + Math.sin(ang) * radius]);
+          }
+          footprint = closeRing(pts);
         }
         compiledSections.push({
-          footprint: closeRing(pts),
-          ridge: [
-            [cx, cy],
-            [cx, cy],
-          ],
+          footprint,
+          ridge: [center, center],
           eave,
           peak,
+          ...(sec.kind === 'dome' || sec.kind === 'onion' ? { shape: sec.kind } : {}),
+          ...(sec.material ? { material: sec.material } : {}),
+          ...(sec.color ? { color: sec.color } : {}),
         });
-      } else {
+      } else if (sec.kind === 'skillion') {
         let footprint: Ring;
         if (sec.shape.mode === 'polygon') {
           footprint = closeRing(sec.shape.points.map(p => evalPoint(p, rootScope, diagnostics)));
@@ -904,9 +1013,72 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
             [x, y + d],
           ]);
         }
-        const r0 = evalPoint(sec.ridge[0], rootScope, diagnostics);
-        const r1 = evalPoint(sec.ridge[1], rootScope, diagnostics);
-        compiledSections.push({ footprint, ridge: [r0, r1], eave, peak });
+        let ridgePair: [Point, Point];
+        if (sec.ridge) {
+          ridgePair = [
+            evalPoint(sec.ridge[0], rootScope, diagnostics),
+            evalPoint(sec.ridge[1], rootScope, diagnostics),
+          ];
+        } else {
+          // direction = degrees clockwise from local +Y pointing DOWNHILL (OSM `roof:direction` convention)
+          const dirDeg = sec.direction ? evalNum(sec.direction, rootScope, diagnostics, 0) : 0;
+          const rad = (dirDeg * Math.PI) / 180;
+          const downX = Math.sin(rad);
+          const downY = Math.cos(rad);
+          const perpX = downY;
+          const perpY = -downX;
+          const open = openRing(footprint);
+          let minProj = Infinity;
+          let minPerp = Infinity;
+          let maxPerp = -Infinity;
+          for (const p of open) {
+            const pr = p[0] * downX + p[1] * downY;
+            const pp = p[0] * perpX + p[1] * perpY;
+            if (pr < minProj) minProj = pr;
+            if (pp < minPerp) minPerp = pp;
+            if (pp > maxPerp) maxPerp = pp;
+          }
+          // High edge sits at `minProj` along downhill axis, spanning `[minPerp, maxPerp]` perpendicular to it
+          ridgePair = [
+            [downX * minProj + perpX * minPerp, downY * minProj + perpY * minPerp],
+            [downX * minProj + perpX * maxPerp, downY * minProj + perpY * maxPerp],
+          ];
+        }
+        compiledSections.push({
+          footprint,
+          ridge: ridgePair,
+          eave,
+          peak,
+          shape: 'skillion',
+          ...(sec.material ? { material: sec.material } : {}),
+          ...(sec.color ? { color: sec.color } : {}),
+        });
+      } else if (sec.kind === 'section') {
+        let footprint: Ring;
+        if (sec.shape.mode === 'polygon') {
+          footprint = closeRing(sec.shape.points.map(p => evalPoint(p, rootScope, diagnostics)));
+        } else {
+          const [x, y] = evalPoint(sec.shape.at, rootScope, diagnostics);
+          const w = evalNum(sec.shape.width, rootScope, diagnostics, 4);
+          const d = evalNum(sec.shape.depth, rootScope, diagnostics, 4);
+          footprint = closeRing([
+            [x, y],
+            [x + w, y],
+            [x + w, y + d],
+            [x, y + d],
+          ]);
+        }
+        const c = centroid(openRing(footprint));
+        const r0 = sec.ridge ? evalPoint(sec.ridge[0], rootScope, diagnostics) : c;
+        const r1 = sec.ridge ? evalPoint(sec.ridge[1], rootScope, diagnostics) : c;
+        compiledSections.push({
+          footprint,
+          ridge: [r0, r1],
+          eave,
+          peak,
+          ...(sec.material ? { material: sec.material } : {}),
+          ...(sec.color ? { color: sec.color } : {}),
+        });
       }
     }
     if (compiledSections.length) {
@@ -1004,9 +1176,11 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
       cur = baseStmt;
     }
     if (chain.length === 1) {
-      return expandFloorItems(floorStmt.body, new Map(rootScope), templates, diagnostics);
+      return expandFloorItems(floorStmt.body, new Map(floorScopes.get(floorStmt)), templates, diagnostics);
     }
-    const layers = chain.map(stmt => expandFloorItems(stmt.body, new Map(rootScope), templates, diagnostics));
+    const layers = chain.map(stmt =>
+      expandFloorItems(stmt.body, new Map(floorScopes.get(stmt)), templates, diagnostics),
+    );
     // Track room ids declared in more-specific child layers so child rooms cleanly override inherited rooms
     const overriddenRooms = new Set<string>();
     const mergedReversed: { item: FloorItem; scope: Scope }[][] = [];
@@ -1051,7 +1225,26 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
       const verticals: { stmt: VerticalStmt; scope: Scope }[] = [];
       const objects: { stmt: ObjectStmt; scope: Scope }[] = [];
       const slopes: { stmt: SlopeStmt; scope: Scope }[] = [];
-      const holes: { stmt: HoleStmt; scope: Scope }[] = [];
+      const holes: { stmt: HoleStmt; rKey: string; ring: Ring }[] = [];
+      const perimeters = new Set<string>();
+      for (const { item, scope } of expanded) {
+        if (item.kind !== 'hole') continue;
+        let ring: Ring;
+        if (item.shape.mode === 'rect') {
+          const [x, y] = evalPoint(item.shape.at, scope, diagnostics);
+          const w = evalNum(item.shape.width, scope, diagnostics, 1);
+          const d = evalNum(item.shape.depth, scope, diagnostics, 1);
+          ring = closeRing([
+            [x, y],
+            [x + w, y],
+            [x + w, y + d],
+            [x, y + d],
+          ]);
+        } else {
+          ring = closeRing(item.shape.points.map(p => evalPoint(p, scope, diagnostics)));
+        }
+        holes.push({ stmt: item, rKey: interpolate(item.room, scope), ring });
+      }
 
       // Pass 1: resolve rooms & collect linear intents
       for (const { item, scope } of expanded) {
@@ -1289,6 +1482,7 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
           if (autoOpenSide) openSides.add(autoOpenSide);
 
           const resolved: ResolvedRoom = {
+            scope,
             stmt: item,
             id: rId,
             key: rKey,
@@ -1373,6 +1567,33 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
                 : defaultWallHeight;
             const material =
               item.material && MATERIALS.has(item.material) ? (item.material as MaterialKind) : undefined;
+            if (item.around && wKey) {
+              const key = interpolate(item.around, scope);
+              const room = roomMap.get(key);
+              if (!room?.stmt.independent || room.stmt.placement.mode === 'enclose') {
+                diagnostics.push({
+                  severity: 'error',
+                  code: 'E_PERIMETER_ROOM',
+                  message: `Wall '${wKey}' requires a preceding independent room '${key}' with an explicit outline.`,
+                  line: item.line,
+                  column: item.column,
+                });
+                continue;
+              }
+              const rings = [room.ring, ...holes.filter(h => h.rKey === key).map(h => h.ring)];
+              perimeters.add(wKey);
+              for (const [ri, ring] of rings.entries()) {
+                const corners = openRing(ring);
+                for (const [i, a] of corners.entries()) {
+                  const b = corners[(i + 1) % corners.length];
+                  const wallId = ri === 0 ? `${wKey}_e${i}` : `${wKey}_h${ri - 1}_${i}`;
+                  namedWallSpans.set(wallId, [[a, b]]);
+                  if (ri === 0) spans.push([a, b]);
+                  wallIntents.push({ a, b, kind: 'wall', thickness, height, material, color: item.color, wallId });
+                }
+              }
+              continue;
+            }
             for (const [a, b] of spans) {
               wallIntents.push({ a, b, kind: item.kind, thickness, height, material, color: item.color, wallId: wKey });
             }
@@ -1385,8 +1606,6 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
           objects.push({ stmt: item, scope });
         } else if (item.kind === 'slope') {
           slopes.push({ stmt: item, scope });
-        } else if (item.kind === 'hole') {
-          holes.push({ stmt: item, scope });
         }
       }
 
@@ -1441,22 +1660,46 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
         }
       }
 
-      // Pass 2: emit walls (with boundary subtractions) and virtual boundaries, then normalize
+      // Pass 2: emit walls (with boundary subtractions) and virtual boundaries, then normalize.
+      // Direct junction-map insertion avoids O(B^2) per-wall scans; normalizeBoundaries welds & splits once.
+      const floorJuncByKey = new Map<string, string>();
+      const floorEdgeSet = new Set<string>();
+      let juncSeq = 0;
+      let wallSeq = 0;
+      const ensureFloorJunc = (pt: Point): string => {
+        const key = `${Math.round(pt[0] * 1000)},${Math.round(pt[1] * 1000)}`;
+        let jid = floorJuncByKey.get(key);
+        if (!jid) {
+          jid = `j:${floorKey}:${++juncSeq}`;
+          draft.junctions.push({ id: jid, floorId, position: pt });
+          floorJuncByKey.set(key, jid);
+        }
+        return jid;
+      };
       for (const w of wallIntents) {
         const pieces = w.kind === 'wall' ? subtractBoundaries(w, boundaryIntents) : [[w.a, w.b] as [Point, Point]];
         for (const [a, b] of pieces) {
           if (distance(a, b) < 0.015) continue;
-          const barrier = addBarrier(draft, a, b, floorId, w.kind);
-          if (barrier) {
-            barrier.thickness = w.thickness;
-            barrier.height = w.height;
-            if (w.material) barrier.material = w.material;
-            if (w.color) barrier.color = w.color;
-            if (w.wallId) {
-              barrier.name = humanizeId(w.wallId);
-              symbols.walls[`${floorKey}.${w.wallId}`] = barrier.id;
-            }
-          }
+          const startId = ensureFloorJunc(a);
+          const endId = ensureFloorJunc(b);
+          if (startId === endId) continue;
+          const edgeKey = startId < endId ? `${w.kind}:${startId}:${endId}` : `${w.kind}:${endId}:${startId}`;
+          if (floorEdgeSet.has(edgeKey)) continue;
+          floorEdgeSet.add(edgeKey);
+          const barrier = {
+            id: `w:${floorKey}:${++wallSeq}`,
+            floorId,
+            startId,
+            endId,
+            kind: w.kind,
+            name: w.wallId ? humanizeId(w.wallId) : w.kind === 'wall' ? 'Wall' : 'Site fence',
+            thickness: w.thickness,
+            height: w.height,
+            ...(w.material ? { material: w.material } : {}),
+            ...(w.color ? { color: w.color } : {}),
+          };
+          draft.barriers.push(barrier);
+          if (w.wallId) symbols.walls[`${floorKey}.${w.wallId}`] = barrier.id;
         }
       }
       for (const b of boundaryIntents) {
@@ -1483,17 +1726,24 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
         const obj = createObject(kind, room.interiorPoint, floorId, room.name);
         obj.id = room.id;
 
-        if (room.stmt.material && MATERIALS.has(room.stmt.material)) obj.material = room.stmt.material as MaterialKind;
-        if (room.stmt.color) obj.color = room.stmt.color;
+        const material = room.stmt.material && interpolate(room.stmt.material, room.scope).toLowerCase();
+        if (material && MATERIALS.has(material)) obj.material = material as MaterialKind;
+        if (room.stmt.color) obj.color = interpolate(room.stmt.color, room.scope);
         if (room.stmt.category) obj.category = room.stmt.category;
         if (room.stmt.ceilingHeight) {
-          obj.ceilingHeight = evalNum(room.stmt.ceilingHeight, rootScope, diagnostics, defaultWallHeight);
+          obj.ceilingHeight = evalNum(room.stmt.ceilingHeight, room.scope, diagnostics, defaultWallHeight);
+        }
+        if (room.stmt.spans?.length) {
+          obj.metadata = {
+            ...obj.metadata,
+            spans: room.stmt.spans.map(k => symbols.floors[interpolate(k, room.scope)] ?? interpolate(k, room.scope)),
+          };
         }
         if (room.stmt.ambience && AMBIENCE_SET.has(room.stmt.ambience.preset)) {
           obj.ambience = {
             preset: room.stmt.ambience.preset as AmbiencePreset,
             ...(room.stmt.ambience.level
-              ? { level: evalNum(room.stmt.ambience.level, rootScope, diagnostics, 1) }
+              ? { level: evalNum(room.stmt.ambience.level, room.scope, diagnostics, 1) }
               : {}),
           };
         }
@@ -1529,8 +1779,7 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
       }
 
       // Apply holes & slopes on rooms
-      for (const { stmt, scope } of holes) {
-        const rKey = interpolate(stmt.room, scope);
+      for (const { stmt, ring, rKey } of holes) {
         const room = roomMap.get(rKey);
         const target = room ? draft.objects.find(o => o.id === room.id) : undefined;
         if (!target) {
@@ -1542,20 +1791,6 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
             column: stmt.column,
           });
           continue;
-        }
-        let ring: Ring;
-        if (stmt.shape.mode === 'rect') {
-          const [x, y] = evalPoint(stmt.shape.at, scope, diagnostics);
-          const w = evalNum(stmt.shape.width, scope, diagnostics, 1);
-          const d = evalNum(stmt.shape.depth, scope, diagnostics, 1);
-          ring = closeRing([
-            [x, y],
-            [x + w, y],
-            [x + w, y + d],
-            [x, y + d],
-          ]);
-        } else {
-          ring = closeRing(stmt.shape.points.map(p => evalPoint(p, scope, diagnostics)));
         }
         if (target.geometry?.mode === 'boundaries') {
           addBoundaryHole(draft, target, ring);
@@ -1585,10 +1820,46 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
         };
       }
 
-      // Pass 4: attach doors, windows, gates to normalized barriers
+      // Pass 4: attach doors, windows, gates to normalized barriers (single openings first, then bay arrays)
       const floorBarriers = draft.barriers.filter(b => b.floorId === floorId);
+      const floorBarrierGeom = floorBarriers.map(barrier => {
+        const [ba, bb] = barrierEnds(draft, barrier);
+        const blen = distance(ba, bb);
+        return {
+          barrier,
+          ba,
+          bb,
+          blen,
+          midPt: [(ba[0] + bb[0]) / 2, (ba[1] + bb[1]) / 2] as Point,
+          bdx: blen > EPS ? (bb[0] - ba[0]) / blen : 1,
+          bdy: blen > EPS ? (bb[1] - ba[1]) / blen : 0,
+        };
+      });
+      const openingsByBarrier = new Map<string, { offset: number; width: number }[]>();
+      const recordOpening = (barrierId: string, offset: number, width: number) => {
+        let list = openingsByBarrier.get(barrierId);
+        if (!list) {
+          list = [];
+          openingsByBarrier.set(barrierId, list);
+        }
+        list.push({ offset, width });
+      };
       let openingIdx = 0;
-      for (const { stmt, scope } of openings) {
+      // Keep the same per-edge bay numbering and door clearances as explicit window rows.
+      const orderedOpenings = openings.filter(x => !x.stmt.bay);
+      for (const opening of openings) {
+        const { stmt, scope } = opening;
+        if (!stmt.bay) continue;
+        const wall = 'wall' in stmt.host ? interpolate(stmt.host.wall, scope) : undefined;
+        if (wall && perimeters.has(wall)) {
+          const min = evalNum(stmt.minEdge, scope, diagnostics, 0);
+          for (const [i, [a, b]] of namedWallSpans.get(wall)!.entries()) {
+            if (distance(a, b) >= min)
+              orderedOpenings.push({ stmt: { ...stmt, host: { wall: `${wall}_e${i}` }, minEdge: undefined }, scope });
+          }
+        } else orderedOpenings.push(opening);
+      }
+      for (const { stmt, scope } of orderedOpenings) {
         openingIdx++;
         let hostSpans: [Point, Point][] = [];
         let hostRoom: ResolvedRoom | undefined;
@@ -1648,7 +1919,65 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
             });
             continue;
           }
-          hostSpans = spans;
+          if (stmt.minEdge) {
+            const min = evalNum(stmt.minEdge, scope, diagnostics, 0);
+            hostSpans = spans.filter(([a, b]) => distance(a, b) >= min);
+            if (!hostSpans.length) continue;
+          } else hostSpans = spans;
+        }
+
+        // Architectural bay-spaced window array: evenly fills every normalized wall piece along hostSpans
+        if (stmt.bay && stmt.kind === 'window') {
+          const bay = Math.max(0.5, evalNum(stmt.bay, scope, diagnostics, 3.0));
+          const width = stmt.width ? evalNum(stmt.width, scope, diagnostics, 1.4) : 1.4;
+          const margin = stmt.margin ? evalNum(stmt.margin, scope, diagnostics, 0.55) : 0.55;
+          const height = stmt.height ? evalNum(stmt.height, scope, diagnostics, 1.8) : undefined;
+          const sill = stmt.sill !== undefined ? evalNum(stmt.sill, scope, diagnostics, 0.9) : undefined;
+          const baseName = stmt.name ? interpolate(stmt.name, scope) : stmt.id ? interpolate(stmt.id, scope) : 'Window';
+          const baseKey = `win_bay_${openingIdx}`;
+          let bayNum = 0;
+          for (const { barrier, ba, bb, blen, midPt, bdx, bdy } of floorBarrierGeom) {
+            if (blen < width + 2 * margin) continue;
+            const onSpan = hostSpans.some(([sa, sb]) => {
+              const slen = distance(sa, sb);
+              if (slen < EPS) return false;
+              const proj = segmentProjection(midPt, sa, sb);
+              if (proj.distance > 0.12 || proj.t < -0.02 || proj.t > 1.02) return false;
+              const parallel = Math.abs((bdx * (sb[0] - sa[0]) + bdy * (sb[1] - sa[1])) / slen);
+              return parallel > 0.98;
+            });
+            if (!onSpan) continue;
+            const usable = blen - 2 * margin;
+            const count = Math.max(1, Math.floor(usable / bay));
+            const step = usable / count;
+            const existingOnBarrier = openingsByBarrier.get(barrier.id);
+            for (let k = 0; k < count; k++) {
+              const off = margin + (k + 0.5) * step;
+              if (
+                existingOnBarrier?.some(
+                  existing => Math.abs(existing.offset - off) < (existing.width + width) / 2 + 0.35,
+                )
+              )
+                continue;
+              bayNum++;
+              const t = off / blen;
+              const pt: Point = [ba[0] + (bb[0] - ba[0]) * t, ba[1] + (bb[1] - ba[1]) * t];
+              const key = `${baseKey}_${bayNum}`;
+              const oId = `o:${floorKey}:${key}`;
+              const obj = createObject('window', pt, floorId, baseName);
+              obj.id = oId;
+              obj.barrierId = barrier.id;
+              obj.offset = off;
+              obj.width = width;
+              if (height !== undefined) obj.height = height;
+              if (sill !== undefined) obj.metadata = { ...obj.metadata, sill };
+              if (stmt.color) obj.color = stmt.color;
+              draft.objects.push(obj);
+              recordOpening(barrier.id, off, width);
+              symbols.objects[`${floorKey}.${key}`] = oId;
+            }
+          }
+          continue;
         }
 
         const totalLen = hostSpans.reduce((s, [a, b]) => s + distance(a, b), 0);
@@ -1729,13 +2058,17 @@ export function compileDsl(source: string, options: DslCompileOptions = {}): Dsl
         obj.barrierId = best.barrier.id;
         obj.offset = clampedOffset;
         obj.width = width;
+        recordOpening(best.barrier.id, clampedOffset, width);
         if (stmt.height) obj.height = evalNum(stmt.height, scope, diagnostics, obj.height);
         if (stmt.sill !== undefined) {
           obj.metadata = { ...obj.metadata, sill: evalNum(stmt.sill, scope, diagnostics, 0.9) };
         }
+        if (stmt.color) obj.color = stmt.color;
         if (stmt.kind === 'door') {
           if (stmt.doorType) obj.doorType = stmt.doorType;
           if (stmt.doorHinge) obj.doorHinge = stmt.doorHinge;
+          if (stmt.wheelchair) obj.metadata = { ...obj.metadata, wheelchair: stmt.wheelchair };
+          if (stmt.access) obj.metadata = { ...obj.metadata, access: stmt.access };
           if (stmt.doorSwing !== undefined) {
             if (typeof stmt.doorSwing === 'object' && 'into' in stmt.doorSwing) {
               const targetKey = interpolate(stmt.doorSwing.into, scope);

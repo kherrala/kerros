@@ -28,7 +28,7 @@ test('underground and entresol floors render in cutaway and Walk', async ({ page
   for (const [label, name] of [
     ['entresol', 'Accessories & café'],
     ['ground', 'Cosmetics'],
-    ['herkku', 'Herkku food'],
+    ['herkku', 'Food Market Herkku'],
     ['p1', 'P1'],
     ['p2', 'P2'],
   ]) {

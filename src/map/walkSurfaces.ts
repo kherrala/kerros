@@ -1,8 +1,9 @@
 import type { Point, ProjectDocument, Ring, SiteObject } from '../model/types';
-import { objectArea, pointInRing, slopeElevation } from '../model/geometry';
+import { objectArea, openRing, pointInRing, segmentProjection, slopeElevation } from '../model/geometry';
 import { rampFloors } from '../model/ramps';
 import { spacePoint } from '../model/spaces';
 import { wallPieces } from './features';
+import { exteriorWalls } from './exteriors';
 import { wallFootprints } from './wallJoins';
 import { HEAD_ROOM } from './walkDimensions';
 
@@ -15,12 +16,29 @@ export function walkingWallRings(project: ProjectDocument, floorId: string | nul
   const active = project.floors.find(f => f.id === floorId);
   const floors = new Map(project.floors.map(f => [f.id, f]));
   const foot = active?.elevation ?? 0;
-  return wallPieces(project, null, true)
+  // At street level the neighboring shells are real obstacles too. Include just their
+  // grade-level exteriors, leaving gaps where the renderer cuts doorways and arches.
+  const district = project.buildings.length > 1;
+  const street = district && Math.abs(foot) < 0.01 ? exteriorWalls(project) : null;
+  const relevantFloorIds = new Set<string | null>([null]);
+  for (const f of floors.values()) {
+    if (f.buildingId === active?.buildingId || (street && f.elevation === 0)) relevantFloorIds.add(f.id);
+  }
+  const scoped: ProjectDocument = district
+    ? {
+        ...project,
+        barriers: project.barriers.filter(b => relevantFloorIds.has(b.floorId)),
+        objects: project.objects.filter(o => o.barrierId && relevantFloorIds.has(o.floorId)),
+      }
+    : project;
+  return wallPieces(scoped, null, true)
     .filter(piece => {
       const floor = floors.get(piece.floorId ?? '');
-      const relevant = active
-        ? floor?.buildingId === active.buildingId || (piece.floorId === null && active.elevation >= 0)
-        : piece.floorId === null;
+      const relevant =
+        piece.floorId === null
+          ? foot >= 0
+          : (active && floor?.buildingId === active.buildingId) ||
+            (street && floor?.elevation === 0 && street.has(piece.id));
       return relevant && piece.base < foot + HEAD_ROOM && piece.height > foot + 0.01;
     })
     .map(piece => piece.ring);
@@ -105,10 +123,63 @@ export function supportedStep(from: Point, to: Point, supports: (at: Point) => b
   return [from[0] + (to[0] - from[0]) * low, from[1] + (to[1] - from[1]) * low];
 }
 
+export function edgeClearance(s: SiteObject, pt: Point) {
+  let d = 1e9;
+  for (const r of s.rings ?? []) {
+    const o = openRing(r);
+    for (let i = 0; i < o.length; i++) d = Math.min(d, segmentProjection(pt, o[i], o[(i + 1) % o.length]).distance);
+  }
+  return d;
+}
+
+/** A concave floor can have its centroid in the street. Sample its footprint for a
+ * landing away from walls and holes, using the same clearance as initial Walk entry. */
+export function interiorPoint(s: SiteObject, allowed?: (pt: Point) => boolean): Point | null {
+  if (!s.rings?.length) return null;
+  const r = s.rings![0];
+  let x0 = 1e9,
+    y0 = 1e9,
+    x1 = -1e9,
+    y1 = -1e9,
+    bestClear = -1,
+    bestPt: Point | null = null;
+  for (const [x, y] of r) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  for (let ix = 1; ix < 10; ix++)
+    for (let iy = 1; iy < 10; iy++) {
+      const pt: Point = [x0 + ((x1 - x0) * ix) / 10, y0 + ((y1 - y0) * iy) / 10];
+      if (contains(s, pt) && (!allowed || allowed(pt))) {
+        const c = edgeClearance(s, pt);
+        if (c > bestClear) {
+          bestClear = c;
+          bestPt = pt;
+        }
+      }
+    }
+  return bestPt;
+}
+
 /** Keep a valid position across storeys, including a fall's landing. A floor picker can instead
  * select a smaller footprint: enter it at a dry navigation point, not in the void outside it. */
 export function floorArrival(project: ProjectDocument, floorId: string | null, at: Point): Point {
-  if (!floorId) return at;
+  if (!floorId) {
+    // When leaving an upper storey, avoid landing inside its unoccupied exterior shell.
+    if (project.buildings.length < 2) return at;
+    const buildings = project.objects.filter(o => o.floorId && (o.kind === 'room' || o.kind === 'zone'));
+    const outside = (pt: Point) => !buildings.some(o => contains(o, pt));
+    if (outside(at)) return at;
+    for (const plaza of project.objects) {
+      if (plaza.floorId || plaza.kind !== 'parcel') continue;
+      if (contains(plaza, plaza.position) && outside(plaza.position)) return plaza.position;
+      const point = interiorPoint(plaza, outside);
+      if (point) return point;
+    }
+    return at;
+  }
   const rooms = project.objects.filter(o => o.floorId === floorId && (o.kind === 'room' || o.kind === 'zone'));
   if (rooms.some(o => contains(o, at))) return at;
   const pools = project.objects.filter(o => o.floorId === floorId && o.water);
@@ -118,6 +189,8 @@ export function floorArrival(project: ProjectDocument, floorId: string | null, a
   for (const room of rooms.sort((a, b) => objectArea(b) - objectArea(a))) {
     const point = spacePoint(project, room);
     if (dry(point)) return point;
+    const inside = interiorPoint(room, pt => !pools.some(o => contains(o, pt)));
+    if (inside) return inside;
   }
   return at;
 }

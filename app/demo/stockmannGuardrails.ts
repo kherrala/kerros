@@ -62,7 +62,7 @@ export function stockmannGuardrails(p: ProjectDocument, gallery: Ring, atrium: R
           end = at(stops[i]);
         if (distance(start, end) < 0.02) continue;
         const guard = addBarrier(p, start, end, floor.id, 'fence');
-        if (guard) Object.assign(guard, { name: 'Gallery guardrail', height: 1.1, thickness: 0.08, color: '#55574e' });
+        if (guard) Object.assign(guard, { name: 'Gallery guardrail', height: 1.1, thickness: 0.08, color: '#7d6748' });
       }
     }
     normalizeBoundaries(p, floor.id);

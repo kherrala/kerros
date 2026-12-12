@@ -131,6 +131,22 @@ function indexedJunction(junctions: ProjectDocument['junctions'], id: string) {
   const at = index.ids.get(id);
   return at === undefined ? undefined : junctions[at];
 }
+const barrierIndices = new WeakMap<ProjectDocument['barriers'], { length: number; ids: Map<string, number> }>();
+function indexedBarrier(barriers: ProjectDocument['barriers'], id: string | undefined) {
+  if (!id) return undefined;
+  let index = barrierIndices.get(barriers);
+  const position = index?.ids.get(id);
+  if (!index || index.length !== barriers.length || position === undefined || barriers[position]?.id !== id) {
+    const ids = new Map<string, number>();
+    barriers.forEach((b, i) => {
+      if (!ids.has(b.id)) ids.set(b.id, i);
+    });
+    index = { length: barriers.length, ids };
+    barrierIndices.set(barriers, index);
+  }
+  const at = index.ids.get(id);
+  return at === undefined ? undefined : barriers[at];
+}
 export function barrierEnds(project: ProjectDocument, barrier: Barrier | VirtualBoundary): [Point, Point] {
   return [
     indexedJunction(project.junctions, barrier.startId)!.position,
@@ -138,7 +154,7 @@ export function barrierEnds(project: ProjectDocument, barrier: Barrier | Virtual
   ];
 }
 export function objectPosition(project: ProjectDocument, object: SiteObject): Point {
-  const barrier = project.barriers.find(b => b.id === object.barrierId);
+  const barrier = indexedBarrier(project.barriers, object.barrierId);
   if (!barrier) return object.position;
   const [a, b] = barrierEnds(project, barrier);
   const l = distance(a, b);
@@ -146,7 +162,7 @@ export function objectPosition(project: ProjectDocument, object: SiteObject): Po
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 export function objectRotation(project: ProjectDocument, object: SiteObject) {
-  const barrier = project.barriers.find(b => b.id === object.barrierId);
+  const barrier = indexedBarrier(project.barriers, object.barrierId);
   if (!barrier) return object.rotation;
   const [a, b] = barrierEnds(project, barrier);
   return (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;

@@ -77,6 +77,41 @@ project "Olavinlinna · Savonlinna (1475)" {
 
 When a building is placed over a real vector map (`basemap map`), Kerros automatically masks out underlying 3D city extrusions and flat basemap building fills beneath your drawn footprint.
 
+## Walk between buildings
+
+Open **Central Helsinki · Multi-Building DSL** in the reference editor and select **Walk**. Start in **Outdoor site** to explore the square. Use the floor picker to enter **Station · Main Concourse** or **Station · Mezzanine & Gallery**. The neighboring buildings stay visible through the station windows. Selecting **Outdoor site** from inside the station brings you back to the square.
+
+To model a district, use a single origin for the whole site. Give each floor a unique ID and assign it to a building with `building <id>`. Set elevations relative to the same street level, even when the buildings have different storey heights. The following example opens in the courtyard between two buildings.
+
+```kerros
+project "Courtyard" {
+  origin (24.9438, 60.1712)
+  basemap plan
+  view 3d
+  camera bearing -16 pitch 46
+  initial site
+}
+
+building west "Workshop" exterior brick
+building east "Gallery" exterior limestone
+
+floor workshop "Workshop floor" building west elevation 0m height 4m {
+  room studio "Studio" polygon (-16,-6) (-6,-6) (-6,6) (-16,6)
+  door workshop_entry "Courtyard arch" on studio.east at 50% width 2m height 3m type arch
+}
+
+floor gallery "Gallery floor" building east elevation 0m height 5m {
+  room hall "Hall" polygon (6,-6) (16,-6) (16,6) (6,6)
+  door gallery_entry "Gallery entrance" on hall.west at 50% width 2m height 3m type double
+}
+
+site {
+  room court "Courtyard" polygon (-6,-6) (6,-6) (6,6) (-6,6) kind parcel material paving independent
+}
+```
+
+Use `part` inside a building block for non-walkable features such as a clock tower or a projecting vault. Use a floor with rooms for any level a visitor can enter.
+
 ## Rooms and non-orthogonal geometry
 
 Rooms can be declared by structural grid, coordinates, relative adjacency, multi-room spans, arbitrary polygons, or enclosed curved wall loops:
@@ -142,6 +177,36 @@ floor upper "Upper Level" extends ground elevation 4.4m height 3.8m code "1" {
 ```
 
 `for i in 1..4 { ... }` and `if cond { ... } else { ... }` expand deterministically at compile time.
+
+## Editing an imported building
+
+When you add an OpenStreetMap or basemap building in Code Mode, the importer writes the floor outline once. Change the polygon in the shared template to move its walls and window rows together. The roof and outdoor parcel have separate outlines so you can adjust their overhang and setback independently.
+
+```kerros
+template plate(id) {
+  room "{id}_hall" "Hall" polygon (0,0) (20,0) (20,14) (0,14) independent
+  hole in "{id}_hall" at (8,5) size 4m x 4m
+  wall "{id}" around "{id}_hall" thickness 0.4m material brick
+  windows "Facade" on "{id}" bay 4m width 2m min-edge 3.2m
+}
+
+for level in 1..6 {
+  floor "f{level}" "Level {level}" elevation (level - 1) * 3.6m height 3.6m {
+    use plate("f{level}")
+    if level == 1 {
+      door entry on f1_e0 at 10m width 2m
+    }
+    for i, x, y in (3,3) (17,3) (3,11) (17,11) {
+      fixture column "col_{i}" "Column" at (x,y) size 0.5m x 0.5m height 3.5m
+    }
+  }
+}
+```
+
+- `wall f1 around f1_hall` follows a previously declared `independent` room and its holes. The first outer edge is `f1_e0`, running from the first vertex to the second. The first edge of the first courtyard is `f1_h0_0`. Check door references if you reorder vertices.
+- `windows ... on f1` fills the outer edges, skipping doors. `min-edge` excludes short edges without changing the window spacing. Target a specific edge to add courtyard windows.
+- A point loop binds a zero-based index and two coordinates. Add or remove a pair to change the fixture layout.
+- The importer groups consecutive upper storeys and keeps floors with mapped rooms, partitions or points of interest separate. To customize just one repeated floor, put its extra statements inside an `if level == 3 { ... }` block.
 
 ## 3D roofs, outdoor sites, zones, and portals
 

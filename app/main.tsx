@@ -8,6 +8,7 @@ import {
   Code2,
   Copy,
   Eye,
+  Landmark,
   Layers3,
   Moon,
   Plus,
@@ -29,14 +30,24 @@ import {
   type SitePlannerProps,
 } from '@kerros/editor/host';
 import type { BackroomsOptions } from './demo/backrooms';
-import { BACKROOMS_ID, CASTLE_ID, currentDemoId, DEMO_IDS, SILO_ID, STOCKMANN_ID } from './demo/ids';
+import {
+  BACKROOMS_ID,
+  CASTLE_ID,
+  CENTRAL_HELSINKI_ID,
+  currentDemoId,
+  DEMO_IDS,
+  SILO_ID,
+  STOCKMANN_DSL_ID,
+  STOCKMANN_ID,
+  TAMPERE_STATION_ID,
+} from './demo/ids';
 import { migrateStockmann } from './demo/migrate';
 import { BackroomsCard } from './BackroomsCard';
 import { useLiftController } from './LiftPanel';
 // The generators are dynamic: between them they build several thousand objects' worth of code, and
 // the page they would sit in mostly shows a picker. `newProject` is the one thing the picker itself
 // needs, so it keeps its own tiny module.
-import { cachedBrowserOrigin, detectBrowserOrigin, newProject } from './demo/blank';
+import { cachedBrowserOrigin, detectBrowserOrigin, FALLBACK_ORIGIN, newProject } from './demo/blank';
 import { mmlBasemap } from './mmlBasemap';
 import { createAiImportAdapter, createPdfDrawingAdapter } from './aiImport';
 import type { ImportProjection } from '@kerros/editor/host';
@@ -67,6 +78,9 @@ const DEMOS = [
  * regenerate the department store, hundred-floor silo and Backrooms even for a saved user plan. */
 async function builtIn(id: string | null) {
   if (id === STOCKMANN_ID) return (await import('./demo/demo')).createDemo();
+  if (id === STOCKMANN_DSL_ID) return (await import('./demo/stockmannPureDsl')).createStockmannDsl();
+  if (id === TAMPERE_STATION_ID) return (await import('./demo/tampereStationDsl')).createTampereStationDsl();
+  if (id === CENTRAL_HELSINKI_ID) return (await import('./demo/centralHelsinkiDsl')).createCentralHelsinkiDsl();
   if (id === SILO_ID) return (await import('./demo/silo')).createSilo();
   if (id === BACKROOMS_ID) return (await import('./demo/backrooms')).createBackrooms();
   if (id === CASTLE_ID) return (await import('./demo/castle')).createCastle();
@@ -147,7 +161,7 @@ function Home() {
     project: ProjectDocument;
     readOnly: boolean;
     view?: ViewLink & { mode?: 'view' | 'edit' | 'live' };
-    initialCode?: { open?: boolean; source?: string; bridge?: boolean };
+    initialCode?: SitePlannerProps['initialCode'];
   } | null>(null);
   const [mcpListening, setMcpListening] = useState(false);
   const gpsOriginRef = useRef<[number, number] | null>(cachedBrowserOrigin());
@@ -165,10 +179,7 @@ function Home() {
       })
       .catch(() => {});
   }, []);
-  const openBlank = async (opts?: {
-    initialCode?: { open?: boolean; source?: string; bridge?: boolean };
-    threeD?: boolean;
-  }) => {
+  const openBlank = async (opts?: { initialCode?: SitePlannerProps['initialCode']; threeD?: boolean }) => {
     const pt = gpsOriginRef.current ?? (await detectBrowserOrigin(2500));
     if (pt) gpsOriginRef.current = pt;
     // Keep cached GPS fresh in background for subsequent opens.
@@ -187,12 +198,14 @@ function Home() {
     try {
       const pt = gpsOriginRef.current ?? (await detectBrowserOrigin(2500));
       if (pt) gpsOriginRef.current = pt;
+      const anchor = pt ?? FALLBACK_ORIGIN;
       const { compileDsl } = await import('../src/dsl');
       const starter = [
         'project "Untitled Code Plan" {',
-        ...(pt ? [`  origin (${pt[0].toFixed(5)}, ${pt[1].toFixed(5)})`] : []),
+        `  origin (${anchor[0].toFixed(5)}, ${anchor[1].toFixed(5)})`,
         '  facing south',
-        '  basemap plan',
+        '  basemap map',
+        '  city-buildings on',
         '}',
         '',
         'floor ground "Ground Floor" elevation 0m height 3.2m {',
@@ -208,18 +221,29 @@ function Home() {
         'expect lint-clean',
         '',
       ].join('\n');
-      const compiled = compileDsl(starter, pt ? { defaultOrigin: pt } : undefined);
+      const compiled = compileDsl(starter, { defaultOrigin: anchor });
       if (!compiled.ok) throw new Error(compiled.diagnostics[0]?.message ?? 'Could not compile starter plan.');
       await adapters.projects.save(compiled.project);
       setOpen({
         project: compiled.project,
         readOnly: false,
-        view: { mode: 'edit', threeD: true, basemap: 'plan' },
+        view: { mode: 'edit', threeD: true, basemap: 'host' },
         initialCode: { open: true, source: starter },
       });
     } catch (e) {
       setError((e as Error).message);
     }
+  };
+  const openOsmMapImport = async () => {
+    const pt = gpsOriginRef.current ?? (await detectBrowserOrigin(2500));
+    if (pt) gpsOriginRef.current = pt;
+    const anchor = pt ?? FALLBACK_ORIGIN;
+    setOpen({
+      project: newProject('Imported OSM Building', anchor),
+      readOnly: false,
+      view: { mode: 'edit', threeD: true, basemap: 'host' },
+      initialCode: { open: true, pickFromMap: true },
+    });
   };
   // While on the dashboard, listen to the local MCP bridge (if running) so an incoming `execute_dsl`
   // from an AI agent immediately creates & opens the live 3D editor without manual clicks.
@@ -355,7 +379,24 @@ function Home() {
       const current = currentDemoId(wanted);
       const saved = await adapters.projects.load(current ?? wanted).catch(() => null);
       const staleDemo = current !== null && current !== wanted;
-      const demo = (staleDemo && current !== STOCKMANN_ID ? undefined : saved) ?? (await builtIn(current));
+      const staleStockmann =
+        !!saved &&
+        ((saved.id === STOCKMANN_ID &&
+          saved.name === 'Stockmann Helsinki' &&
+          !saved.dsl?.source.includes('stockmann-v15')) ||
+          (saved.id === STOCKMANN_DSL_ID &&
+            saved.name === 'Stockmann Helsinki · Pure DSL' &&
+            !saved.dsl?.source.includes('stockmann-pure-dsl-v5')) ||
+          (saved.id === TAMPERE_STATION_ID &&
+            saved.name === 'Tampere Railway Station' &&
+            !saved.dsl?.source.includes('tampere-station-dsl-v2')));
+      const demo =
+        (staleDemo && current !== STOCKMANN_ID && current !== STOCKMANN_DSL_ID && current !== TAMPERE_STATION_ID
+          ? undefined
+          : staleStockmann
+            ? undefined
+            : saved) ?? (await builtIn(current));
+      if (staleStockmann && demo) await adapters.projects.save(demo).catch(() => {});
       if (demo) {
         const view = { ...link, project: demo.id };
         if (demo.id !== wanted) writeViewLink(view);
@@ -364,11 +405,15 @@ function Home() {
     })().catch(e => setError((e as Error).message));
   }, [adapters.projects]);
   // Reopening a demo resumes its saved copy so edits survive the trip back home.
+  // An untouched pre-redesign Stockmann copy (default name, missing v2 DSL) refreshes once automatically.
   async function openDemo(readOnly = false) {
     try {
       await migrateStockmann(adapters.projects);
       const existing = await adapters.projects.load(STOCKMANN_ID);
-      const project = existing ?? (await import('./demo/demo')).createDemo();
+      const staleStockmann =
+        !!existing && existing.name === 'Stockmann Helsinki' && !existing.dsl?.source.includes('stockmann-v15');
+      const project = existing && !staleStockmann ? existing : (await import('./demo/demo')).createDemo();
+      if (staleStockmann) await adapters.projects.save(project).catch(() => {});
       setOpen({ project, readOnly });
     } catch (e) {
       setError((e as Error).message);
@@ -378,6 +423,65 @@ function Home() {
     const existing = await adapters.projects.load(SILO_ID).catch(() => null);
     const project = existing ?? (await import('./demo/silo')).createSilo();
     setOpen({ project, readOnly: false });
+  }
+  async function openStockmannDsl() {
+    try {
+      const existing = await adapters.projects.load(STOCKMANN_DSL_ID).catch(() => null);
+      const stale =
+        !!existing &&
+        existing.name === 'Stockmann Helsinki · Pure DSL' &&
+        !existing.dsl?.source.includes('stockmann-pure-dsl-v5');
+      const project = existing && !stale ? existing : (await import('./demo/stockmannPureDsl')).createStockmannDsl();
+      if (stale) await adapters.projects.save(project).catch(() => {});
+      setOpen({
+        project,
+        readOnly: false,
+        view: { floor: project.initialFloorId, mode: 'edit', threeD: true },
+        initialCode: { open: true, source: project.dsl?.source },
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  async function openCentralHelsinki() {
+    try {
+      const existing = await adapters.projects.load(CENTRAL_HELSINKI_ID).catch(() => null);
+      const stale =
+        !!existing &&
+        existing.name.startsWith('Central Helsinki') &&
+        !existing.dsl?.source.includes('central-helsinki-multi-building-dsl-v7');
+      const project =
+        existing && !stale ? existing : (await import('./demo/centralHelsinkiDsl')).createCentralHelsinkiDsl();
+      if (stale) await adapters.projects.save(project).catch(() => {});
+      setOpen({
+        project,
+        readOnly: false,
+        view: { floor: project.initialFloorId, mode: 'edit', threeD: true },
+        initialCode: { open: true, source: project.dsl?.source },
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  async function openTampereStation() {
+    try {
+      const existing = await adapters.projects.load(TAMPERE_STATION_ID).catch(() => null);
+      const stale =
+        !!existing &&
+        existing.name === 'Tampere Railway Station' &&
+        !existing.dsl?.source.includes('tampere-station-dsl-v2');
+      const project =
+        existing && !stale ? existing : (await import('./demo/tampereStationDsl')).createTampereStationDsl();
+      if (stale) await adapters.projects.save(project).catch(() => {});
+      setOpen({
+        project,
+        readOnly: false,
+        view: { floor: project.initialFloorId, mode: 'edit', threeD: true },
+        initialCode: { open: true, source: project.dsl?.source },
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
   async function openCastle() {
     try {
@@ -413,8 +517,37 @@ function Home() {
   }
   async function openSaved(id: string, readOnly = false) {
     try {
-      const project = await adapters.projects.load(id);
+      let project = await adapters.projects.load(id);
       if (!project) throw new Error('This project could not be loaded.');
+      if (
+        project.id === STOCKMANN_ID &&
+        project.name === 'Stockmann Helsinki' &&
+        !project.dsl?.source.includes('stockmann-v15')
+      ) {
+        project = (await import('./demo/demo')).createDemo();
+        await adapters.projects.save(project).catch(() => {});
+      } else if (
+        project.id === STOCKMANN_DSL_ID &&
+        project.name === 'Stockmann Helsinki · Pure DSL' &&
+        !project.dsl?.source.includes('stockmann-pure-dsl-v5')
+      ) {
+        project = (await import('./demo/stockmannPureDsl')).createStockmannDsl();
+        await adapters.projects.save(project).catch(() => {});
+      } else if (
+        project.id === TAMPERE_STATION_ID &&
+        project.name === 'Tampere Railway Station' &&
+        !project.dsl?.source.includes('tampere-station-dsl-v2')
+      ) {
+        project = (await import('./demo/tampereStationDsl')).createTampereStationDsl();
+        await adapters.projects.save(project).catch(() => {});
+      } else if (
+        project.id === CENTRAL_HELSINKI_ID &&
+        project.name.startsWith('Central Helsinki') &&
+        !project.dsl?.source.includes('central-helsinki-multi-building-dsl-v7')
+      ) {
+        project = (await import('./demo/centralHelsinkiDsl')).createCentralHelsinkiDsl();
+        await adapters.projects.save(project).catch(() => {});
+      }
       setOpen({ project, readOnly });
     } catch (e) {
       setError((e as Error).message);
@@ -561,6 +694,59 @@ function Home() {
           </p>
         </section>
         <div className="home-grid">
+          <button className="home-card demo" onClick={() => void openCentralHelsinki()}>
+            <span className="home-card-icon">
+              <Landmark size={26} />
+            </span>
+            <strong>Central Helsinki · Multi-Building DSL</strong>
+            <p>
+              23 Central Helsinki landmarks surrounding the complete U-shaped Central Railway Station (South Headhouse,
+              West &amp; East Wings / Grand Central, Clock Tower &amp; 3-bay Glass Train Shed), Postitalo, Sanomatalo,
+              Oodi Central Library, Sokos, Seurahuone, National Theatre, Ateneum, Citycenter / Makkaratalo, Kaivotalo,
+              Aikatalo, and Rautatientori in one pure Kerros DSL project.
+            </p>
+            <span className="home-card-footer">
+              <span className="home-open">
+                Open in Code Mode
+                <ArrowRight size={15} />
+              </span>
+            </span>
+          </button>
+          <button className="home-card demo" onClick={() => void openTampereStation()}>
+            <span className="home-card-icon">
+              <Building2 size={26} />
+            </span>
+            <strong>Tampere Railway Station · Code-First DSL</strong>
+            <p>
+              100% pure Kerros DSL model of Tampereen rautatieasema (1936, Eero Seppälä &amp; Otto Flodin; 36 m Clock
+              Tower by Aulis Blomstedt) on its exact Rautatienkatu footprint: double-height Asemahalli concourse,
+              Asematunneli underpass, track platforms, cantilevered canopies, distinct portal types and 4-sided clock
+              tower.
+            </p>
+            <span className="home-card-footer">
+              <span className="home-open">
+                Open in Code Mode
+                <ArrowRight size={15} />
+              </span>
+            </span>
+          </button>
+          <button className="home-card demo" onClick={() => void openStockmannDsl()}>
+            <span className="home-card-icon">
+              <Building2 size={26} />
+            </span>
+            <strong>Stockmann · Code-First DSL</strong>
+            <p>
+              100% pure Kerros DSL edition of the Helsinki flagship (Frosterus 1930 + Argos 1897): 11 authentic storeys
+              from Herkku to Fazer 8th Floor, granite plinth, brick &amp; Argos sandstone facades, bronze-glass Valopiha
+              balustrades, multi-material roofscape and Stockmann Clock awning — live-editable with zero post-passes.
+            </p>
+            <span className="home-card-footer">
+              <span className="home-open">
+                Open in Code Mode
+                <ArrowRight size={15} />
+              </span>
+            </span>
+          </button>
           <button className="home-card demo" onClick={() => void openCastle()}>
             <span className="home-card-icon">
               <Castle size={26} />
@@ -610,6 +796,19 @@ function Home() {
               </span>
             </button>
           ))}
+          <button className="home-card ghost" onClick={() => void openOsmMapImport()}>
+            <span className="home-card-icon plain">
+              <Landmark size={26} />
+            </span>
+            <strong>Import from map (OSM)</strong>
+            <p>Click any building on the 2D or 3D vector map to generate editable Kerros DSL from OpenStreetMap.</p>
+            <span className="home-card-footer">
+              <span className="home-open">
+                Pick a building
+                <ArrowRight size={15} />
+              </span>
+            </span>
+          </button>
           <button className="home-card ghost" onClick={() => void openNewCodeProject()}>
             <span className="home-card-icon plain">
               <Code2 size={26} />

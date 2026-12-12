@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Code2,
   Download,
+  Landmark,
   Play,
   Radio,
   RefreshCw,
@@ -37,6 +38,9 @@ export interface CodePanelProps {
   diverged: boolean;
   onApplyProject: (next: ProjectDocument, source: string, opts?: { basemap?: 'plan' | 'host' }) => Promise<void> | void;
   onClose: () => void;
+  canPickFromMap?: boolean;
+  pickingFromMap?: boolean;
+  onTogglePickFromMap?: () => void;
   bridgeEnabled?: boolean;
   bridgeStatus?: BridgeStatus;
   bridgeError?: string | null;
@@ -52,6 +56,9 @@ export function CodePanel({
   diverged,
   onApplyProject,
   onClose,
+  canPickFromMap = false,
+  pickingFromMap = false,
+  onTogglePickFromMap,
   bridgeEnabled = false,
   bridgeStatus = 'off',
   bridgeError = null,
@@ -144,12 +151,20 @@ export function CodePanel({
     [editing, onApplyProject, project.datum, project.id, project.origin],
   );
 
+  // Keep lastCompiledRef in sync whenever the host applies compiled DSL (e.g. OSM import or bridge)
+  // so the debounced auto-run does not re-compile and snap floor/camera state 350 ms later.
+  useEffect(() => {
+    if (source && project.dsl?.source === source) {
+      lastCompiledRef.current = source;
+    }
+  }, [source, project.dsl?.source]);
+
   // Live auto-compile (debounced) when autoRun is enabled
   useEffect(() => {
     if (!autoRun || !editing || !source.trim() || source === lastCompiledRef.current || diverged) return;
     const timer = window.setTimeout(() => {
       void compileAndApply(source);
-    }, 350);
+    }, 120);
     return () => window.clearTimeout(timer);
   }, [autoRun, editing, source, diverged, compileAndApply]);
 
@@ -230,7 +245,17 @@ export function CodePanel({
 
   const errors = diagnostics.filter(d => d.severity === 'error');
   const dslWarnings = diagnostics.filter(d => d.severity === 'warning');
-  const lineCount = source ? source.split('\n').length : 1;
+  const lineCount = useMemo(() => {
+    if (!source) return 1;
+    let n = 1;
+    for (let i = 0; i < source.length; i++) if (source.charCodeAt(i) === 10) n++;
+    return n;
+  }, [source]);
+  const gutterText = useMemo(() => {
+    let out = '1';
+    for (let i = 2; i <= lineCount; i++) out += `\n${i}`;
+    return out;
+  }, [lineCount]);
 
   return (
     <aside
@@ -296,6 +321,16 @@ export function CodePanel({
           <RefreshCw size={13} />
           From plan
         </button>
+        {canPickFromMap && onTogglePickFromMap && (
+          <button
+            className={`code-tool-btn${pickingFromMap ? ' active' : ''}`}
+            title="Click any building on the 2D or 3D map to generate Kerros DSL from OpenStreetMap + basemap"
+            onClick={onTogglePickFromMap}
+          >
+            <Landmark size={13} />
+            {pickingFromMap ? 'Click a building…' : 'OSM from map'}
+          </button>
+        )}
         <select
           className="code-template-select"
           aria-label="Load DSL template"
@@ -393,9 +428,7 @@ export function CodePanel({
               syncGutterScroll();
             }}
           >
-            {Array.from({ length: lineCount }, (_, idx) => (
-              <div key={idx + 1}>{idx + 1}</div>
-            ))}
+            <pre style={{ margin: 0, font: 'inherit', lineHeight: 'inherit' }}>{gutterText}</pre>
           </div>
           <textarea
             ref={textareaRef}

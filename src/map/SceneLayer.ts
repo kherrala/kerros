@@ -8,7 +8,7 @@ import {
   type Map as MapLibreMap,
   type CustomRenderMethodInput,
 } from 'maplibre-gl';
-import type { Floor, MaterialKind, Point, ProjectDocument, Ring, SiteObject, Slope } from '../model/types';
+import type { Barrier, Floor, MaterialKind, Point, ProjectDocument, Ring, SiteObject, Slope } from '../model/types';
 import type { Route } from '../model/navigation';
 import { legStepIndices, ROUTE_COLOR, routeTrackImage, TRACK_PIXELS, TRACK_TILE } from './route';
 import {
@@ -22,11 +22,12 @@ import {
   rectangle,
   ringArea,
   rotate,
+  segmentProjection,
   toLngLat,
 } from '../model/geometry';
 import { distance, pointInRing } from '../model/geometry';
 import { floorOutline, mainAxis } from '../model/walls';
-import { COLORS, objectRings, type WallPiece, wallPieces } from './features';
+import { COLORS, objectRings, type WallPiece, wallPieces, windowSill } from './features';
 import {
   type Flight,
   flightRun,
@@ -42,7 +43,7 @@ import {
   stairModel,
 } from '../model/vertical';
 import type { StatusReading } from '../model/live';
-import { makeFixture, makeRoof } from './architecture';
+import { makeBuildingParts, makeFixture, makeRoof } from './architecture';
 import { MaterialLibrary } from './materials';
 import { EXTERIOR_PRESETS } from '../model/materials';
 import type { MapStyleOptions } from '../theme';
@@ -82,13 +83,29 @@ import { stairGeometry, spiralGeometry } from '../model/stairGeometry';
 const COPLANAR_STEP = 0.007;
 export const nestingLift = (area: number) => COPLANAR_STEP * (area > 2000 ? 0 : area > 200 ? 1 : area > 20 ? 2 : 3);
 // How far the contact shading rises off a slab, and how dark it gets right at the junction.
-const AO_RISE = 0.85,
-  AO_FLOOR = 0.58;
+const AO_RISE = 0.95,
+  AO_FLOOR = 0.48;
 // Re-exported: they are declared in levels.ts so the flat plan can read them without three.js.
 export { LIFT, SLAB } from './levels';
 import { LIFT, SLAB } from './levels';
 const ROOM = 0.05,
   GROUND = 0.06;
+/** Pre-converted non-indexed unit cube template so high-count architectural boxes avoid
+ *  per-box BoxGeometry + toNonIndexed + matrix allocation churn on floor switches. */
+function surfaceTemplate(source: THREE.BufferGeometry) {
+  const b = source.toNonIndexed();
+  source.dispose();
+  const pos = new Float32Array(b.getAttribute('position').array as Float32Array);
+  const norm = new Float32Array(b.getAttribute('normal').array as Float32Array);
+  const uv = new Float32Array(b.getAttribute('uv').array as Float32Array);
+  b.dispose();
+  return { pos, norm, uv };
+}
+const staticSiteFixture = (o: SiteObject) =>
+  o.floorId === null && (o.kind === 'fixture' || o.kind === 'landscape') && !o.baseHeight && !o.slide && !o.water;
+
+const UNIT_BOX = surfaceTemplate(new THREE.BoxGeometry());
+const UNIT_PANE = surfaceTemplate(new THREE.PlaneGeometry().rotateX(Math.PI / 2));
 /** Head clearance over the eye. A ceiling you can see the top of is not a ceiling. */
 const HEAD_CLEAR = 0.35;
 /** How much of the storey in focus everything stacked above it must leave, and how much the storeys
@@ -186,10 +203,11 @@ export function shellPlate(
   const index = floorIndex(project);
   const own = index.objects.get(floorId) ?? [];
   const zones = own.filter(o => o.kind === 'zone' && !o.parentId && !o.slope && o.rings?.length);
-  // A zone keeps all its rings: the -1A gallery is a loop around the atrium, and dropping its hole
+  const rooms = zones.length ? zones : own.filter(o => o.kind === 'room' && !o.parentId && !o.slope && o.rings?.length);
+  // A zone/room keeps all its rings: the -1A gallery is a loop around the atrium, and dropping its hole
   // would floor the void it exists to ring.
-  const plates: Ring[][] = zones.length
-    ? zones.map(o => o.rings!.map(r => snapRing(closeRing(r))))
+  const plates: Ring[][] = rooms.length
+    ? rooms.map(o => o.rings!.map(r => snapRing(closeRing(r))))
     : floorOutline(project, floorId).map(r => [snapRing(closeRing(r))]);
   const input = plates;
   if (!input.length) return [];
@@ -402,9 +420,21 @@ export class SceneLayer implements CustomLayerInterface {
   private previousProjection = new THREE.Matrix4();
   private previousScale = 0;
   private previousSize = '';
+  private canvasWidth = 0;
+  private canvasHeight = 0;
   private pickables: THREE.Object3D[] = [];
   private clipBounds = new THREE.Box3();
   private clipBoundsDirty = true;
+  private barriersById = new Map<string, Barrier>();
+  private cachedFor: ProjectDocument | null = null;
+  private exteriorKeys = new Map<string, string>();
+  private siteFixtures = new Map<boolean, THREE.Object3D[]>();
+  private cachedExterior: Set<string> | null = null;
+  private cachedIndex: ReturnType<typeof floorIndex> | null = null;
+  private cachedStackWalls: WallPiece[] | null = null;
+  private objectPosCache = new Map<string, Point>();
+  private exteriorCache = new Map<string, { buildingId: string; meshes: THREE.Object3D[] }>();
+  private shadowMaterial: THREE.ShadowMaterial | null = null;
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext) {
     this.map = map;
     this.renderer = new THREE.WebGLRenderer({
@@ -428,7 +458,7 @@ export class SceneLayer implements CustomLayerInterface {
     // strength; pulling the scene down is what separates a pale floor plate from a pale map. 0.9
     // keeps that separation while letting interiors stay bright — 0.82 read as overcast concrete,
     // and the authored room pastels were the first thing it crushed.
-    this.renderer.toneMappingExposure = 0.9;
+    this.renderer.toneMappingExposure = 0.95;
   }
   /** A tiny procedural sky/ground gradient, prefiltered for image-based lighting. Without an
    *  environment every MeshStandardMaterial is lit by two lights alone and reads flat; with one, every
@@ -445,37 +475,60 @@ export class SceneLayer implements CustomLayerInterface {
     const c = canvas.getContext('2d')!;
     const g = c.createLinearGradient(0, 0, 0, 256);
     if (evening) {
-      g.addColorStop(0, '#182038');
-      g.addColorStop(0.38, '#4c4b68');
-      g.addColorStop(0.49, '#c78556');
-      g.addColorStop(0.55, '#594238');
-      g.addColorStop(1, '#1e1a18');
+      g.addColorStop(0, '#0f172e');
+      g.addColorStop(0.28, '#28365c');
+      g.addColorStop(0.44, '#6d546e');
+      g.addColorStop(0.5, '#df8a54');
+      g.addColorStop(0.54, '#5a3d34');
+      g.addColorStop(0.72, '#2d2624');
+      g.addColorStop(1, '#141214');
     } else {
-      g.addColorStop(0, '#4c7fc2');
-      g.addColorStop(0.28, '#8eb7df');
-      g.addColorStop(0.46, '#e6e8e9');
-      g.addColorStop(0.5, '#f8eedc');
-      g.addColorStop(0.54, '#9e9584');
-      g.addColorStop(1, '#4f4c43');
+      g.addColorStop(0, '#2757a4');
+      g.addColorStop(0.2, '#5389cb');
+      g.addColorStop(0.38, '#9ec3e6');
+      g.addColorStop(0.47, '#e2ebf3');
+      g.addColorStop(0.5, '#faf0de');
+      g.addColorStop(0.54, '#a69c8b');
+      g.addColorStop(0.74, '#6f6a60');
+      g.addColorStop(1, '#3e3c36');
     }
     c.fillStyle = g;
     c.fillRect(0, 0, 512, 256);
-    // Solar halo + broad sky cloud openings add directional specular life without a downloaded HDRI.
-    for (const [x, y, radius, alpha] of evening
+    // Layered cumulus clouds & solar Mie aureole so reflective glass, bronze, and copper roofs
+    // pick up realistic Nordic sky contrast instead of a flat gradient.
+    const clouds: [number, number, number, number, string][] = evening
       ? [
-          [110, 118, 56, 0.55],
-          [360, 74, 48, 0.25],
+          [112, 120, 68, 0.62, 'rgba(255,176,112,'],
+          [112, 122, 22, 0.95, 'rgba(255,222,175,'],
+          [320, 82, 74, 0.24, 'rgba(130,148,195,'],
+          [430, 102, 58, 0.28, 'rgba(220,142,110,'],
         ]
       : [
-          [125, 86, 52, 0.95],
-          [125, 86, 16, 1.0],
-          [370, 62, 58, 0.65],
-        ]) {
-      const cloud = c.createRadialGradient(x, y, 0, x, y, radius);
-      cloud.addColorStop(0, evening ? `rgba(255,192,138,${alpha})` : `rgba(255,251,238,${alpha})`);
-      cloud.addColorStop(1, 'rgba(255,255,255,0)');
-      c.fillStyle = cloud;
+          // Concentrated sunlit solar disk + warm Mie atmospheric halo
+          [124, 84, 72, 0.65, 'rgba(255,248,228,'],
+          [124, 84, 24, 1.0, 'rgba(255,254,245,'],
+          // Broad Nordic cumulus cloud banks across the sky dome
+          [265, 68, 76, 0.58, 'rgba(250,252,255,'],
+          [340, 78, 62, 0.52, 'rgba(244,248,255,'],
+          [420, 62, 70, 0.55, 'rgba(252,253,255,'],
+          [48, 92, 52, 0.44, 'rgba(246,249,255,'],
+          // Cool cloud undersides for realistic sky contrast in window reflections
+          [275, 92, 60, 0.26, 'rgba(118,148,188,'],
+          [415, 86, 56, 0.24, 'rgba(118,148,188,'],
+        ];
+    for (const [x, y, radius, alpha, rgba] of clouds) {
+      const puff = c.createRadialGradient(x, y, 0, x, y, radius);
+      puff.addColorStop(0, `${rgba}${alpha})`);
+      puff.addColorStop(0.55, `${rgba}${(alpha * 0.42).toFixed(2)})`);
+      puff.addColorStop(1, `${rgba}0)`);
+      c.fillStyle = puff;
       c.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    // Subtle urban skyline horizon band so vertical glazing reflects believable surrounding blocks.
+    c.fillStyle = evening ? 'rgba(34,28,36,0.68)' : 'rgba(128,122,114,0.36)';
+    for (let x = 0; x < 512; x += 14) {
+      const h = 4 + ((Math.sin(x * 0.37) * 0.5 + 0.5) * 11 + (x % 3 === 0 ? 5 : 0));
+      c.fillRect(x, 128 - h, 12, h + 10);
     }
     const equirect = new THREE.CanvasTexture(canvas);
     equirect.mapping = THREE.EquirectangularReflectionMapping;
@@ -502,7 +555,9 @@ export class SceneLayer implements CustomLayerInterface {
     if (this.skyLight) this.skyLight.intensity = this.poolLitOnly ? 0 : air.hemisphere;
     this.roomLight?.color.set(air.interior);
     this.roomLight?.groundColor.set(air.interiorBounce);
-    if (this.roomLight) this.roomLight.intensity = air.interiorLevel * (this.walking && this.lampLit ? 0.45 : 1);
+    if (this.roomLight)
+      this.roomLight.intensity =
+        air.interiorLevel * (this.walking && this.lampLit ? 0.45 : !this.walking && !sun.evening ? 0.46 : 1);
     const beam = sunlight(sun);
     if (this.sun) {
       this.sun.color.set(beam.color);
@@ -511,8 +566,8 @@ export class SceneLayer implements CustomLayerInterface {
       this.fitShadowCamera();
     }
     if (this.fillLight) {
-      this.fillLight.color.set(sun.evening ? '#6478a8' : '#a8c8ef');
-      this.fillLight.intensity = this.poolLitOnly ? 0 : sun.evening ? 0.18 : 0.26;
+      this.fillLight.color.set(sun.evening ? '#6478a8' : '#a8ccf5');
+      this.fillLight.intensity = this.poolLitOnly ? 0 : sun.evening ? 0.22 : 0.48;
       this.fillLight.position.set(-beam.position[0], -beam.position[1], 55);
     }
     this.refreshShadows();
@@ -534,10 +589,18 @@ export class SceneLayer implements CustomLayerInterface {
   private fitShadowCamera() {
     const light = this.sun;
     if (!light) return;
-    const bounds = new THREE.Box3();
+    const elevated = new THREE.Box3();
+    const all = new THREE.Box3();
+    const meshBox = new THREE.Box3();
     this.scene.traverse(o => {
-      if (o instanceof THREE.Mesh && o.castShadow) bounds.expandByObject(o);
+      if (!(o instanceof THREE.Mesh) || !o.castShadow) return;
+      meshBox.setFromObject(o);
+      if (meshBox.isEmpty()) return;
+      all.union(meshBox);
+      // Exclude low ground-level ramps/slabs & distant garage gates from stretching the shadow frustum 3× wider.
+      if (meshBox.max.z >= 3.0) elevated.union(meshBox);
     });
+    const bounds = elevated.isEmpty() ? all : elevated;
     if (bounds.isEmpty()) return;
     const centre = bounds.getCenter(new THREE.Vector3());
     const size = bounds.getSize(new THREE.Vector3());
@@ -545,7 +608,8 @@ export class SceneLayer implements CustomLayerInterface {
     light.target.updateMatrixWorld();
     // Keep the light's direction, just re-seat it above the model's centre far enough to clear it.
     const reach = Math.max(size.x, size.y, size.z) || 1;
-    light.shadow.normalBias = Math.max(0.03, Math.min(0.18, reach * 0.00075));
+    // Tight normalBias prevents peter-panning / dashed white light leaks along building shadow edges.
+    light.shadow.normalBias = Math.max(0.02, Math.min(0.045, reach * 0.00035));
     const direction = light.position.clone().normalize();
     light.position.copy(centre).addScaledVector(direction, reach * 1.6 + 40);
     light.updateMatrixWorld();
@@ -565,12 +629,12 @@ export class SceneLayer implements CustomLayerInterface {
           }
         }
     Object.assign(camera, {
-      left: shadowBounds.min.x - 3,
-      right: shadowBounds.max.x + 3,
-      top: shadowBounds.max.y + 3,
-      bottom: shadowBounds.min.y - 3,
-      near: Math.max(0.5, -shadowBounds.max.z - 10),
-      far: -shadowBounds.min.z + 10,
+      left: shadowBounds.min.x - 4,
+      right: shadowBounds.max.x + 4,
+      top: shadowBounds.max.y + 4,
+      bottom: shadowBounds.min.y - 4,
+      near: Math.max(0.5, -shadowBounds.max.z - 12),
+      far: -shadowBounds.min.z + 12,
     });
     camera.updateProjectionMatrix();
   }
@@ -711,25 +775,142 @@ export class SceneLayer implements CustomLayerInterface {
     // no plate left to draw, and asking for the first of no rings took the rest of the storey down
     // with it.
     if (!rings.length) return;
-    const shape = new THREE.Shape(rings[0].map(p => new THREE.Vector2(...this.xy(p))));
-    shape.holes = rings.slice(1).map(r => new THREE.Path(r.map(p => new THREE.Vector2(...this.xy(p)))));
-    const geometry =
-      height > 0.005
-        ? new THREE.ExtrudeGeometry(shape, {
-            depth: height,
-            bevelEnabled: false,
-            steps: ao && !ghost ? Math.min(24, Math.max(1, Math.ceil(height / 0.35))) : 1,
-          })
-        : new THREE.ShapeGeometry(shape);
-    geometry.translate(0, 0, base);
+    let geometry: THREE.BufferGeometry | undefined;
+    if (rings.length === 1 && !interiorFace && height > 0.005) {
+      const open = openRing(rings[0]);
+      if (open.length === 4) {
+        const pts: [number, number][] = [this.xy(open[0]), this.xy(open[1]), this.xy(open[2]), this.xy(open[3])];
+        const area2 =
+          pts[0][0] * pts[1][1] -
+          pts[1][0] * pts[0][1] +
+          (pts[1][0] * pts[2][1] - pts[2][0] * pts[1][1]) +
+          (pts[2][0] * pts[3][1] - pts[3][0] * pts[2][1]) +
+          (pts[3][0] * pts[0][1] - pts[0][0] * pts[3][1]);
+        if (area2 < 0) pts.reverse();
+        let convex = Math.abs(area2) > 1e-8;
+        if (convex) {
+          for (let i = 0; i < 4; i++) {
+            const a = pts[i],
+              b = pts[(i + 1) & 3],
+              c = pts[(i + 2) & 3];
+            if ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -1e-7) {
+              convex = false;
+              break;
+            }
+          }
+        }
+        if (convex) {
+          const zLevels =
+            ao && !ghost
+              ? height > AO_RISE + 0.05
+                ? [base, base + 0.13, base + AO_RISE, base + height]
+                : height > 0.2
+                  ? [base, base + 0.13, base + height]
+                  : [base, base + height]
+              : [base, base + height];
+          const bands = zLevels.length - 1;
+          const triCount = 4 * bands * 2 + 4; // 4 sides * bands * 2 tris + top(2) + bottom(2)
+          const pos = new Float32Array(triCount * 9);
+          const norm = new Float32Array(triCount * 9);
+          let o = 0;
+          const pushTri = (
+            x0: number,
+            y0: number,
+            z0: number,
+            x1: number,
+            y1: number,
+            z1: number,
+            x2: number,
+            y2: number,
+            z2: number,
+            nx: number,
+            ny: number,
+            nz: number,
+          ) => {
+            pos[o] = x0;
+            pos[o + 1] = y0;
+            pos[o + 2] = z0;
+            pos[o + 3] = x1;
+            pos[o + 4] = y1;
+            pos[o + 5] = z1;
+            pos[o + 6] = x2;
+            pos[o + 7] = y2;
+            pos[o + 8] = z2;
+            norm[o] = nx;
+            norm[o + 1] = ny;
+            norm[o + 2] = nz;
+            norm[o + 3] = nx;
+            norm[o + 4] = ny;
+            norm[o + 5] = nz;
+            norm[o + 6] = nx;
+            norm[o + 7] = ny;
+            norm[o + 8] = nz;
+            o += 9;
+          };
+          for (let i = 0; i < 4; i++) {
+            const a = pts[i],
+              b = pts[(i + 1) & 3];
+            const dx = b[0] - a[0],
+              dy = b[1] - a[1];
+            const len = Math.hypot(dx, dy) || 1;
+            const nx = dy / len,
+              ny = -dx / len;
+            for (let k = 0; k < bands; k++) {
+              const zb = zLevels[k],
+                zt = zLevels[k + 1];
+              pushTri(a[0], a[1], zb, b[0], b[1], zb, b[0], b[1], zt, nx, ny, 0);
+              pushTri(a[0], a[1], zb, b[0], b[1], zt, a[0], a[1], zt, nx, ny, 0);
+            }
+          }
+          const zTop = base + height;
+          pushTri(pts[0][0], pts[0][1], zTop, pts[1][0], pts[1][1], zTop, pts[2][0], pts[2][1], zTop, 0, 0, 1);
+          pushTri(pts[0][0], pts[0][1], zTop, pts[2][0], pts[2][1], zTop, pts[3][0], pts[3][1], zTop, 0, 0, 1);
+          pushTri(pts[0][0], pts[0][1], base, pts[2][0], pts[2][1], base, pts[1][0], pts[1][1], base, 0, 0, -1);
+          pushTri(pts[0][0], pts[0][1], base, pts[3][0], pts[3][1], base, pts[2][0], pts[2][1], base, 0, 0, -1);
+          geometry = new THREE.BufferGeometry();
+          geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+          geometry.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+        }
+      }
+    }
+    if (!geometry) {
+      const shape = new THREE.Shape(rings[0].map(p => new THREE.Vector2(...this.xy(p))));
+      shape.holes = rings.slice(1).map(r => new THREE.Path(r.map(p => new THREE.Vector2(...this.xy(p)))));
+      geometry =
+        height > 0.005
+          ? new THREE.ExtrudeGeometry(shape, {
+              depth: height,
+              bevelEnabled: false,
+              steps: ao && !ghost ? Math.min(24, Math.max(1, Math.ceil(height / 0.35))) : 1,
+            })
+          : new THREE.ShapeGeometry(shape);
+      geometry.translate(0, 0, base);
+    }
     metricUVs(geometry, horizontalAxis);
     // Computed before any depth compression, so the gradient follows real metres off the floor.
     if (ao && !ghost) {
       const positions = geometry.getAttribute('position');
+      const normals = geometry.getAttribute('normal');
       const shades = new Float32Array(positions.count * 3);
+      const isWallHeight = height >= 1.2;
       for (let i = 0; i < positions.count; i++) {
-        const above = Math.max(0, Math.min(1, (positions.getZ(i) - base) / AO_RISE));
-        const shade = AO_FLOOR + (1 - AO_FLOOR) * above ** 0.55;
+        const z = positions.getZ(i);
+        const nz = normals ? normals.getZ(i) : 0;
+        let shade: number;
+        if (isWallHeight && nz > 0.75 && z >= base + height - 0.02) {
+          // Crisp architectural section-cut top cap (poché) on cutaway wall tops so interior rooms
+          // read like a real architectural model instead of glowing flat white blocks.
+          shade = 0.4;
+        } else {
+          const above = Math.max(0, Math.min(1, (z - base) / AO_RISE));
+          // Crisp 13 cm baseboard/skirting shadow at the floor junction transitioning smoothly up the wall.
+          const skirting = z - base < 0.13 ? 0.86 : 1.0;
+          // Subtle compass-normal shading separates orthogonal interior walls under flat ambient fill.
+          const nx = normals ? normals.getX(i) : 0,
+            ny = normals ? normals.getY(i) : 0;
+          const orient = Math.abs(nz) < 0.5 ? 0.94 + 0.06 * (nx * 0.65 + ny * 0.76) : 1.0;
+          shade = (AO_FLOOR + (1 - AO_FLOOR) * above ** 0.52) * skirting * orient;
+        }
         shades[i * 3] = shades[i * 3 + 1] = shades[i * 3 + 2] = shade;
       }
       geometry.setAttribute('color', new THREE.BufferAttribute(shades, 3));
@@ -753,7 +934,63 @@ export class SceneLayer implements CustomLayerInterface {
       // while the exterior facade shell stays on OUTSIDE under real sun, sky, and cast shadows.
       this.batch.add(face, ao && !ghost ? this.materials.shaded(plaster) : plaster, id, false);
     }
-    this.batch.add(geometry, ao && !ghost ? this.materials.shaded(surfaceMaterial) : surfaceMaterial, id, outdoor);
+    this.batch.add(
+      geometry,
+      ao && !ghost ? this.materials.shaded(surfaceMaterial) : surfaceMaterial,
+      id,
+      outdoor,
+      height > 0.09 && !surfaceMaterial.transparent,
+    );
+  }
+  /** Fast rectangular box directly in scene coordinates — skips Shape/earcut/ExtrudeGeometry for
+   *  high-count architectural elements (window frames, mullions, sills, pilasters, cornices, canopies). */
+  private addBox(
+    center: Point,
+    width: number,
+    depth: number,
+    rotationDeg: number,
+    bottom: number,
+    height: number,
+    material: THREE.MeshStandardMaterial,
+    id: string,
+    outdoor = true,
+    castShadow = false,
+  ) {
+    const h = Math.max(0.004, height);
+    const c = this.xy(center);
+    const dir = rotate([1, 0], rotationDeg);
+    const a = this.xy([center[0] + dir[0], center[1] + dir[1]]);
+    const scale = Math.hypot(a[0] - c[0], a[1] - c[1]) || 1;
+    const ux = (a[0] - c[0]) / scale,
+      uy = (a[1] - c[1]) / scale;
+    const sw = width * scale,
+      sd = depth * scale,
+      cz = this.present(bottom) + h / 2;
+    // A window needs one double-sided quad. Two faces of a transparent box would
+    // blend the glazing twice, and the four edge faces sit entirely inside the reveal.
+    const template = depth === 0 ? UNIT_PANE : UNIT_BOX;
+    const { pos: srcP, norm: srcN } = template;
+    const pos = new Float32Array(srcP.length);
+    const norm = new Float32Array(srcN.length);
+    for (let i = 0; i < srcP.length; i += 3) {
+      const lx = srcP[i] * sw,
+        ly = srcP[i + 1] * sd,
+        lz = srcP[i + 2] * h;
+      pos[i] = c[0] + lx * ux - ly * uy;
+      pos[i + 1] = c[1] + lx * uy + ly * ux;
+      pos[i + 2] = cz + lz;
+      const nx = srcN[i],
+        ny = srcN[i + 1];
+      norm[i] = nx * ux - ny * uy;
+      norm[i + 1] = nx * uy + ny * ux;
+      norm[i + 2] = srcN[i + 2];
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+    if (material.map) metricUVs(g);
+    else g.setAttribute('uv', new THREE.BufferAttribute(template.uv.slice(), 2));
+    this.batch.add(g, material, id, outdoor, castShadow);
   }
   /** A sloped area (garage ramp, loading incline): the plate's own footprint, but each vertex lifted
    *  to its elevation along the slope axis, then given thickness along -Z so the deck reads solid
@@ -794,9 +1031,86 @@ export class SceneLayer implements CustomLayerInterface {
           ? this.materials.ghost(color, typeof ghost === 'number' ? ghost : this.ghostAlpha)
           : this.materials.solid(color),
         o.id,
+        false,
+        !ghost,
       );
     }
   }
+  /** Geometry is stored at authored elevations. A walk moves the whole exterior by the
+   * same offset as grade, without rebuilding buffers or changing their texture coordinates. */
+  private attachExterior(meshes: THREE.Object3D[]) {
+    for (const mesh of meshes) {
+      mesh.userData.cached = true;
+      mesh.userData.authoredZ ??= mesh.position.z;
+      mesh.position.z = mesh.userData.authoredZ + this.ground;
+      mesh.renderOrder = 0;
+      this.scene.add(mesh);
+      this.batch.track(mesh);
+    }
+  }
+
+  /** Trees, benches and street furniture follow grade. Keep their buffers across walks
+   * and floor changes. Raised signage is still cut individually by the active storey. */
+  private attachSiteFixtures(evening: boolean, objects: SiteObject[]) {
+    let meshes = this.siteFixtures.get(evening);
+    if (!meshes) {
+      const batch = new SurfaceBatch();
+      batch.chunk = 48;
+      const holder = new THREE.Group();
+      for (const o of objects) {
+        if (!staticSiteFixture(o)) continue;
+        const fixture = makeFixture(o, pt => this.xy(pt), GROUND, this.materials, evening);
+        for (const leftover of batch.addObject(fixture, o.id, true)) holder.add(leftover);
+      }
+      batch.finish(holder);
+      meshes = [...holder.children];
+      this.siteFixtures.set(evening, meshes);
+    }
+    this.attachExterior(meshes);
+  }
+
+  private exteriorObject(buildingId: string, part: string, build: () => THREE.Object3D) {
+    const key = JSON.stringify([buildingId, part, this.sunState.evening]);
+    let cached = this.exteriorCache.get(key);
+    if (!cached) {
+      const batch = new SurfaceBatch();
+      const leftovers = batch.addObject(build(), buildingId, true);
+      const holder = new THREE.Group();
+      batch.finish(holder);
+      cached = { buildingId, meshes: [...holder.children, ...leftovers] };
+      this.exteriorCache.set(key, cached);
+    }
+    this.attachExterior(cached.meshes);
+  }
+
+  /** Compare exact geometry once per document edit. Slabs, joins, attached openings and
+   * cornices can all change without changing the number of vertices on the edited floor. */
+  private invalidateExteriors(project: ProjectDocument) {
+    const inputs = new Map<string, unknown[]>();
+    const canopies = project.objects.filter(o => !o.floorId && o.model === 'canopy');
+    for (const b of project.buildings) inputs.set(b.id, [project.origin, b.exteriorPreset, b.roof, b.parts, canopies]);
+    const index = this.cachedIndex!;
+    for (const fl of project.floors) {
+      const objects = index.objects.get(fl.id) ?? [];
+      inputs.get(fl.buildingId)?.push(
+        fl,
+        objects.filter(o => o.kind === 'zone' || o.kind === 'room' || o.barrierId),
+      );
+    }
+    for (const b of project.barriers) {
+      const floor = index.floors.get(b.floorId ?? '');
+      if (floor) inputs.get(floor.buildingId)?.push(b, barrierEnds(project, b), this.cachedExterior!.has(b.id));
+    }
+    const keys = new Map([...inputs].map(([id, data]) => [id, JSON.stringify(data)]));
+    for (const [key, { buildingId, meshes }] of this.exteriorCache) {
+      if (!keys.has(buildingId) || keys.get(buildingId) !== this.exteriorKeys.get(buildingId)) {
+        this.disposeCachedList(meshes);
+        this.exteriorCache.delete(key);
+      }
+    }
+    this.exteriorKeys = keys;
+  }
+
   /** The façade envelope for a set of levels: each level's slab, its exterior walls with their
    *  authored finish, and the glazing punched into them. Interior partitions are deliberately left
    *  out — from outside they are hidden work, and they used to produce seams along the façade. */
@@ -806,15 +1120,260 @@ export class SceneLayer implements CustomLayerInterface {
     exterior: Set<string>,
     finishes: Map<string, { color: string; material?: MaterialKind }>,
   ) {
-    for (const o of project.objects) {
-      const fl = levels.get(o.floorId ?? '');
-      if (!fl) continue;
-      if (o.kind === 'zone' && o.rings)
-        this.surface(o.rings, fl.elevation + LIFT, SLAB, '#c8c5bd', o.id, undefined, false, false, undefined, true);
-      if (o.kind === 'window' && o.barrierId && exterior.has(o.barrierId)) this.opening(project, o, fl.elevation);
+    // Only monitored doors need a moving leaf. Never draw a closed copy behind it.
+    const groups = new Map<string, Floor[]>();
+    const wholeBuildings = !this.activeFloor || this.walking;
+    for (const fl of levels.values()) {
+      for (const o of this.cachedIndex!.objects.get(fl.id) ?? []) {
+        if (o.kind === 'door' && o.feedId && o.barrierId && exterior.has(o.barrierId))
+          this.opening(project, o, fl.elevation + this.ground);
+      }
+      // A whole building shares materials across storeys. Cutaways instead reuse individual
+      // lower floors as the focus moves, avoiding a cached copy for every possible stack.
+      const key = JSON.stringify([fl.buildingId, 'shell', this.sunState.evening, wholeBuildings ? null : fl.id]);
+      const group = groups.get(key) ?? [];
+      group.push(fl);
+      groups.set(key, group);
     }
-    for (const p of wallPieces(project, null, true))
-      if (levels.has(p.floorId ?? '') && exterior.has(p.id)) {
+    const uncachedLevels = new Set<string>();
+    for (const [key, group] of groups) {
+      const hit = this.exteriorCache.get(key);
+      if (hit) this.attachExterior(hit.meshes);
+      else for (const fl of group) uncachedLevels.add(fl.id);
+    }
+    if (!uncachedLevels.size) return;
+    // Precompute joins, finishes and wall pieces once for uncached storeys.
+    const byBuilding = new Map<string, Floor[]>();
+    for (const fl of project.floors) {
+      if (fl.mezzanine) continue;
+      const list = byBuilding.get(fl.buildingId) ?? [];
+      list.push(fl);
+      byBuilding.set(fl.buildingId, list);
+    }
+    const floorBelow = new Map<string, string>();
+    const floorAbove = new Map<string, string>();
+    for (const list of byBuilding.values()) {
+      list.sort((a, b) => a.elevation - b.elevation);
+      for (let i = 1; i < list.length; i++) {
+        floorBelow.set(list[i].id, list[i - 1].id);
+        floorAbove.set(list[i - 1].id, list[i].id);
+      }
+    }
+    const segsByFloor = new Map<string, { a: Point; b: Point; key: string }[]>();
+    for (const b of project.barriers) {
+      if (!b.floorId || !exterior.has(b.id)) continue;
+      const f = finishes.get(b.id);
+      if (!f) continue;
+      const [a, c] = barrierEnds(project, b);
+      let list = segsByFloor.get(b.floorId);
+      if (!list) {
+        list = [];
+        segsByFloor.set(b.floorId, list);
+      }
+      list.push({ a, b: c, key: `${f.material ?? ''}:${f.color}` });
+    }
+    const barriersByFloor = new Map<string, Barrier[]>();
+    for (const b of project.barriers) {
+      if (!b.floorId || !uncachedLevels.has(b.floorId) || !exterior.has(b.id)) continue;
+      let list = barriersByFloor.get(b.floorId);
+      if (!list) {
+        list = [];
+        barriersByFloor.set(b.floorId, list);
+      }
+      list.push(b);
+    }
+    const stackWalls = (this.cachedStackWalls ??= wallPieces(project, null, true));
+    const wallsByFloor = new Map<string, WallPiece[]>();
+    for (const p of stackWalls) {
+      if (!p.floorId || !uncachedLevels.has(p.floorId) || !exterior.has(p.id)) continue;
+      let list = wallsByFloor.get(p.floorId);
+      if (!list) {
+        list = [];
+        wallsByFloor.set(p.floorId, list);
+      }
+      list.push(p);
+    }
+    const corniceMat = this.materials.get('stone', '#717478');
+    const emitFloor = (fl: Floor) => {
+      const flObjects = this.cachedIndex!.objects.get(fl.id) ?? [];
+      const hasZoneSlabs = flObjects.some(o => o.kind === 'zone' && !o.parentId && !o.slope && o.rings?.length);
+      let emittedSlab = false;
+      for (const o of flObjects) {
+        if (o.rings?.length && !o.parentId && !o.slope && (o.kind === 'zone' || (!hasZoneSlabs && o.kind === 'room'))) {
+          this.surface(
+            o.rings,
+            fl.elevation + LIFT,
+            SLAB,
+            o.color ?? '#c8c5bd',
+            o.id,
+            o.material,
+            false,
+            false,
+            undefined,
+            true,
+          );
+          emittedSlab = true;
+        }
+        if (o.kind === 'window' && o.barrierId && exterior.has(o.barrierId))
+          this.opening(project, o, fl.elevation, true);
+        if (o.kind === 'door' && !o.feedId && o.barrierId && exterior.has(o.barrierId))
+          this.opening(project, o, fl.elevation, true);
+        // Cantilevered bronze entrance marquee over major street-level masonry doorways.
+        if (
+          o.kind === 'door' &&
+          o.width >= 2.2 &&
+          o.barrierId &&
+          exterior.has(o.barrierId) &&
+          Math.abs(fl.elevation) < 0.1
+        ) {
+          const host = this.barriersById.get(o.barrierId);
+          if (host && (host.thickness ?? 0) >= 0.5) {
+            const pos = objectPosition(project, o),
+              rot = objectRotation(project, o);
+            const hasCustomAwning = project.objects.some(
+              fObj =>
+                fObj.floorId === null &&
+                fObj.kind === 'fixture' &&
+                fObj.model === 'canopy' &&
+                distance(pos, fObj.position) < Math.max(fObj.width / 2 + 2.0, 7.0),
+            );
+            if (!hasCustomAwning && o.doorType !== 'arch') {
+              const rad = (rot * Math.PI) / 180;
+              const [ha, hb] = barrierEnds(project, host);
+              const nx = -Math.sin(rad),
+                ny = Math.cos(rad);
+              const probeA: Point = [pos[0] + nx * 1.2, pos[1] + ny * 1.2];
+              const insideA = flObjects.some(
+                zObj =>
+                  (zObj.kind === 'zone' || zObj.kind === 'room') &&
+                  zObj.rings?.length &&
+                  pointInRing(probeA, zObj.rings[0]),
+              );
+              const outSign = insideA ? -1 : 1;
+              const reach = 2.4;
+              const offMid = reach / 2 + (host.thickness ?? 0.6) * 0.22;
+              const center: Point = [pos[0] + nx * outSign * offMid, pos[1] + ny * outSign * offMid];
+              const cw = Math.min(distance(ha, hb) - 0.6, o.width + 2.4);
+              const canopyZ = fl.elevation + wallBase(o.floorId) + Math.min(Math.max(o.height + 0.12, 3.65), 4.45);
+              const bronze = this.materials.metal('#3b352f');
+              const bronzeTrim = this.materials.metal('#544b42');
+              const brass = this.materials.metal('#c7a45a');
+              const soffitMat = this.materials.solid('#292521', 0.65);
+              const lampMat = this.materials.luminous('#fff6e2', '#ffe6b8', this.sunState.evening ? 0.95 : 0.35);
+              // Cantilevered stepped bronze marquee slab + crown lip + subtle brass front trim + lit soffit
+              this.addBox(center, cw, reach, rot, canopyZ, 0.3, bronze, o.id, true, true);
+              this.addBox(
+                [center[0] + nx * outSign * 0.04, center[1] + ny * outSign * 0.04],
+                cw + 0.16,
+                reach + 0.1,
+                rot,
+                canopyZ + 0.28,
+                0.08,
+                bronzeTrim,
+                o.id,
+                true,
+                false,
+              );
+              this.addBox(
+                [center[0] + nx * outSign * (reach / 2 + 0.015), center[1] + ny * outSign * (reach / 2 + 0.015)],
+                cw + 0.06,
+                0.04,
+                rot,
+                canopyZ + 0.12,
+                0.055,
+                brass,
+                o.id,
+                true,
+                false,
+              );
+              this.addBox(center, cw - 0.32, reach - 0.3, rot, canopyZ - 0.02, 0.04, soffitMat, o.id, true, false);
+              this.addBox(center, cw - 0.7, 0.16, rot, canopyZ - 0.03, 0.025, lampMat, o.id, false, false);
+            }
+          }
+        }
+      }
+      if (!emittedSlab) {
+        const fallbackRings = this.cachedIndex?.outlines.get(fl.id)?.rings;
+        if (fallbackRings?.length) {
+          this.surface(
+            fallbackRings,
+            fl.elevation + LIFT,
+            SLAB,
+            '#c8c5bd',
+            `slab:${fl.id}`,
+            undefined,
+            false,
+            false,
+            undefined,
+            true,
+          );
+        }
+      }
+      const flBarriers = barriersByFloor.get(fl.id) ?? [];
+      const prevId = floorBelow.get(fl.id);
+      const prevSegs = prevId ? segsByFloor.get(prevId) : undefined;
+      const isTopStorey = !floorAbove.has(fl.id) && fl.elevation > 4;
+      const eaveCorniceMat = this.materials.get('stone', '#9a948a');
+      if (prevSegs || isTopStorey) {
+        for (const b of flBarriers) {
+          const currFinish = finishes.get(b.id);
+          if (!currFinish) continue;
+          const [a, c] = barrierEnds(project, b);
+          const len = distance(a, c);
+          if (len < 0.5) continue;
+          const mid: Point = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2];
+          const rot = (Math.atan2(c[1] - a[1], c[0] - a[0]) * 180) / Math.PI;
+          const currKey = `${currFinish.material ?? ''}:${currFinish.color}`;
+          if (prevSegs) {
+            const belowSeg = prevSegs.find(s => segmentProjection(mid, s.a, s.b).distance < 0.35);
+            if (belowSeg && belowSeg.key !== currKey) {
+              // Crisp projecting dressed-stone architectural belt cornice at plinth / attic transitions
+              this.addBox(
+                mid,
+                len + 0.14,
+                (b.thickness ?? 0.45) + 0.28,
+                rot,
+                fl.elevation - 0.08,
+                0.28,
+                corniceMat,
+                b.id,
+                true,
+                false,
+              );
+            } else if (belowSeg && currFinish.material === 'stone' && fl.elevation > 7.5) {
+              // Classical Neo-Renaissance horizontal sandstone string courses on multi-storey stone corners (e.g. 1897 Argos)
+              this.addBox(
+                mid,
+                len + 0.1,
+                (b.thickness ?? 0.45) + 0.18,
+                rot,
+                fl.elevation - 0.04,
+                0.16,
+                this.materials.get('stone', '#cec2aa'),
+                b.id,
+                true,
+                false,
+              );
+            }
+          }
+          if (isTopStorey) {
+            // Projecting Frosterus crown frieze & eaves cornice terminating the upper brickwork below the roof
+            this.addBox(
+              mid,
+              len + 0.18,
+              (b.thickness ?? 0.45) + 0.38,
+              rot,
+              fl.elevation + fl.height - 0.16,
+              0.26,
+              eaveCorniceMat,
+              b.id,
+              true,
+              false,
+            );
+          }
+        }
+      }
+      for (const p of wallsByFloor.get(fl.id) ?? []) {
         const finish = finishes.get(p.id)!;
         this.surface(
           [p.ring],
@@ -829,55 +1388,62 @@ export class SceneLayer implements CustomLayerInterface {
           true,
         );
       }
+    };
+    const previous = this.batch;
+    try {
+      for (const [key, group] of groups) {
+        if (this.exteriorCache.has(key)) continue;
+        this.batch = new SurfaceBatch();
+        for (const fl of group) emitFloor(fl);
+        if (wholeBuildings && !project.buildings.find(b => b.id === group[0].buildingId)?.roof) {
+          const top = group.reduce((a, b) => (a.elevation > b.elevation ? a : b));
+          const rings = this.cachedIndex!.outlines.get(top.id)?.rings;
+          if (rings)
+            this.surface(
+              rings,
+              top.elevation + top.height,
+              SLAB,
+              '#747976',
+              top.buildingId,
+              'roof',
+              false,
+              false,
+              undefined,
+              true,
+            );
+        }
+        const holder = new THREE.Group();
+        this.batch.finish(holder);
+        const meshes = [...holder.children];
+        this.exteriorCache.set(key, { buildingId: group[0].buildingId, meshes });
+        this.batch = previous;
+        this.attachExterior(meshes);
+      }
+    } finally {
+      this.batch = previous;
+    }
   }
-  private opening(project: ProjectDocument, o: SiteObject, z: number) {
+  private opening(project: ProjectDocument, o: SiteObject, z: number, staticExterior = false) {
     const position = objectPosition(project, o),
       rotation = objectRotation(project, o);
     if (o.kind === 'window') {
-      const barrier = project.barriers.find(b => b.id === o.barrierId);
-      const height = Math.min(o.height, (barrier?.height ?? o.height + 0.85) - 0.85);
+      const barrier = this.barriersById.get(o.barrierId ?? '') ?? project.barriers.find(b => b.id === o.barrierId);
+      const sill = windowSill(o);
+      const height = Math.min(o.height, (barrier?.height ?? o.height + sill) - sill);
       if (height <= 0) return;
-      const base = z + wallBase(o.floorId) + 0.85,
-        rim = Math.min(0.08, height / 3, o.width / 3);
-      const depth = Math.max(0.16, (barrier?.thickness ?? 0.2) + 0.035);
-      const frame = this.materials.metal('#b4b9ba');
-      // An occupied room's windows are transparent panes, not randomly illuminated facade panels.
-      const glass = this.materials.glass(this.sunState.evening);
-      const side = (
-        offset: number,
-        width: number,
-        bottom: number,
-        h: number,
-        material: THREE.MeshStandardMaterial,
-        d = depth,
-      ) => {
-        const delta = rotate([offset, 0], rotation);
-        this.surface(
-          [rectangle([position[0] + delta[0], position[1] + delta[1]], width, d, rotation)],
-          bottom,
-          h,
-          '#ffffff',
-          o.id,
-          undefined,
-          false,
-          false,
-          material,
-        );
-      };
-      side(0, o.width + 0.08, base - 0.04, 0.065, this.materials.get('stone', '#b9b6ac'), depth + 0.12);
-      side(0, o.width, base, rim, frame);
-      side(0, o.width, base + height - rim, rim, frame);
-      for (const sign of [-1, 1]) side((sign * (o.width - rim)) / 2, rim, base + rim, height - rim * 2, frame);
-      side(0, o.width - rim * 2, base + rim, height - rim * 2, glass, 0.018);
-      const panes = Math.max(1, Math.ceil(o.width / 1.45));
-      for (let i = 1; i < panes; i++)
-        side(-o.width / 2 + (i * o.width) / panes, 0.045, base + rim, height - rim * 2, frame);
+      const base = z + wallBase(o.floorId) + sill;
+      const wallDepth = barrier?.thickness ?? 0.2;
+      const glass = this.materials.glass(this.sunState.evening, false, this.walking && !staticExterior, true);
+      // Mullions and frame rails are drawn in the glass fragment shader.
+      const sillMat = this.materials.solid(o.color ? '#4a4844' : '#9c988f', 0.68);
+      this.addBox(position, o.width + 0.06, wallDepth + 0.08, rotation, base - 0.04, 0.055, sillMat, o.id, true, false);
+      this.addBox(position, o.width, 0, rotation, base, height, glass, o.id, true, false);
     } else if (o.kind === 'stairs') {
       this.shaft(project, o, z, position, rotation);
     } else if (o.kind === 'elevator') {
       this.lift(project, o, z, position, rotation);
     } else if (['door', 'gate'].includes(o.kind)) {
-      this.leaf(project, o, z, position, rotation);
+      this.leaf(project, o, z, position, rotation, staticExterior);
     } else {
       this.surface(
         objectRings({ ...o, position, rotation }),
@@ -898,12 +1464,27 @@ export class SceneLayer implements CustomLayerInterface {
    *  Unknown status means shut. The plan can draw the architectural swing symbol for "a door is here
    *  and this is how it opens" because a symbol is allowed to be about the door rather than about its
    *  state; a solid leaf in space is not, so it stays in the frame until something says otherwise. */
-  private leaf(project: ProjectDocument, o: SiteObject, z: number, position: Point, rotation: number) {
-    const barrier = project.barriers.find(b => b.id === o.barrierId);
+  private leaf(
+    project: ProjectDocument,
+    o: SiteObject,
+    z: number,
+    position: Point,
+    rotation: number,
+    staticExterior: boolean,
+  ) {
+    const barrier = this.barriersById.get(o.barrierId ?? '') ?? project.barriers.find(b => b.id === o.barrierId);
     const thickness = barrier?.thickness ?? 0.2;
     const base = z + wallBase(o.floorId);
     const height = Math.min(o.height, (barrier?.height ?? o.height) - 0.02);
-    const model = makeDoor(o, thickness, height, this.materials);
+    if (height <= 0.2) return;
+    const model = makeDoor(
+      o,
+      thickness,
+      height,
+      this.materials,
+      this.sunState.evening,
+      this.walking && !staticExterior,
+    );
     const at = this.xy(position),
       along = this.xy(addPoint(position, rotate([1, 0], rotation)));
     const angle = Math.atan2(along[1] - at[1], along[0] - at[0]);
@@ -913,11 +1494,18 @@ export class SceneLayer implements CustomLayerInterface {
       group.rotation.z = angle;
     };
     // The wall pieces already contain the header; another solid here duplicates its faces.
-    place(model.frame);
-    for (const leftover of this.batch.addObject(model.frame, o.id)) this.scene.add(leftover);
-    model.frame.traverse(child => {
-      if (child instanceof THREE.Mesh) child.geometry.dispose();
-    });
+    const fold = (group: THREE.Group) => {
+      place(group);
+      for (const leftover of this.batch.addObject(group, o.id)) this.scene.add(leftover);
+      group.traverse(child => {
+        if (child instanceof THREE.Mesh) child.geometry.dispose();
+      });
+    };
+    fold(model.frame);
+    if (staticExterior) {
+      for (const panel of model.panels) fold(panel.group);
+      return;
+    }
     const status = this.statuses?.get(o.feedId ?? '');
     model.panels.forEach(({ group, setOpen }, index) => {
       place(group);
@@ -933,12 +1521,20 @@ export class SceneLayer implements CustomLayerInterface {
    *  side lands within the floor's footprint. A wall with no footprint to be inside of (an outbuilding
    *  wall, a fence read as exterior) has no interior face. */
   private interiorFace(project: ProjectDocument, piece: WallPiece, floorId: string | null): [Point, Point] | null {
-    const outline = floorOutline(project, piece.floorId ?? floorId);
+    const fid = piece.floorId ?? floorId;
+    const outline = floorOutline(project, fid);
     if (!outline.length) return null;
     const ring = openRing(piece.ring);
     if (ring.length < 3) return null;
-    const wall = project.barriers.find(b => b.id === piece.id);
+    const wall = this.barriersById.get(piece.id) ?? project.barriers.find(b => b.id === piece.id);
     if (!wall || wall.thickness < 0.03) return null;
+    const areas = (this.cachedIndex?.objects.get(fid) ?? []).filter(
+      o => (o.kind === 'room' || o.kind === 'zone') && o.rings?.length,
+    );
+    const inside = (pt: Point) =>
+      areas.length
+        ? areas.some(o => pointInRing(pt, o.rings![0]) && !o.rings!.slice(1).some(h => pointInRing(pt, h)))
+        : outline.some(r => pointInRing(pt, r));
     const [start, end] = barrierEnds(project, wall);
     const length = distance(start, end),
       ux = (end[0] - start[0]) / length,
@@ -953,8 +1549,8 @@ export class SceneLayer implements CustomLayerInterface {
       const nx = (b[1] - a[1]) / len,
         ny = -(b[0] - a[0]) / len;
       const mid: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      const probe: Point = [mid[0] + nx * 0.3, mid[1] + ny * 0.3];
-      if (!outline.some(r => pointInRing(probe, r))) continue;
+      const probe: Point = [mid[0] + nx * 0.35, mid[1] + ny * 0.35];
+      if (!inside(probe)) continue;
       return [a, b];
     }
     return null;
@@ -1241,9 +1837,12 @@ export class SceneLayer implements CustomLayerInterface {
     // exemption had it stand its shell down to -21 m over a basemap with no building around it.
     const stood = this.buried ? levels : levels.filter(f => f.elevation > -0.01);
     const lowest = stood[0] ?? levels[0];
-    const bottom = Math.max(rel(levels[0]), this.buried ? -Infinity : z - own + wallBase(o.floorId));
+    // In cutaway mode, only build the active storey's shaft enclosure — hidden storeys below are
+    // inside the solid envelope, and no ghost chimney should float above the cutaway plane.
+    const rawBottom = Math.max(rel(levels[0]), this.buried ? -Infinity : z - own + wallBase(o.floorId));
+    const bottom = !this.stack && active ? Math.max(rawBottom, rel(active)) : rawBottom;
     const top = rel(levels[levels.length - 1]) + (levels[levels.length - 1].height ?? o.height);
-    // Split at the level in focus: solid to the head of this storey, ghost for whatever is above it.
+    // Split at the level in focus: solid to the head of this storey, ghost for whatever is above it (stack view only).
     const cut = active ? Math.min(top, z + (active.elevation - own) + wallBase(o.floorId) + (active.height ?? 3)) : top;
     const shell = (from: number, to: number, ghost: boolean | number) => {
       if (to - from < 0.05) return;
@@ -1253,21 +1852,29 @@ export class SceneLayer implements CustomLayerInterface {
         ['back', 180],
         ['left', 270],
       ] as const) {
-        const across = turn % 180 ? o.depth : o.width,
+        // Inset side panels by 2 × wall thickness (0.18 m) so all four shaft corners butt cleanly without Z-fighting.
+        const rawAcross = turn % 180 ? o.depth : o.width,
+          across = turn % 180 ? Math.max(0.1, rawAcross - 0.18) : rawAcross,
           depth = turn % 180 ? o.width : o.depth;
-        const gap = elevatorDoorWidth(o, turn),
+        const gap = Math.min(elevatorDoorWidth(o, turn), across - 0.08),
           spin = rotation + turn;
         const strip = (x: number, width: number, low: number, high: number) => {
-          if (high <= low) return;
+          if (high <= low || width < 0.02) return;
           const at = rotate([x, depth / 2 - 0.045], spin);
-          this.surface(
-            [rectangle([position[0] + at[0], position[1] + at[1]], width, 0.09, spin)],
+          const mat = ghost
+            ? this.materials.ghost(color, typeof ghost === 'number' ? ghost : this.ghostAlpha)
+            : this.materials.solid('#b4bab7');
+          this.addBox(
+            [position[0] + at[0], position[1] + at[1]],
+            width,
+            0.09,
+            spin,
             low,
             high - low,
-            ghost ? color : '#b4bab7',
+            mat,
             o.id,
-            undefined,
-            ghost,
+            false,
+            !ghost,
           );
         };
         if (!(o.doorSides ?? ['front']).includes(face)) {
@@ -1287,11 +1894,7 @@ export class SceneLayer implements CustomLayerInterface {
       }
     };
     shell(bottom, cut, false);
-    // Not at the plates' strength. A shaft is one thin column, not a layer over the plan, so it pays
-    // none of the veil the stacked storeys are sharing out — and on a tall building that share falls
-    // low enough to erase it, which takes with it the one thing in the stack that says how the
-    // storeys are joined.
-    if (!this.walking) shell(cut, top, Math.max(this.ghostAlpha, SHAFT_GHOST));
+    if (this.stack && !this.walking) shell(cut, top, Math.max(this.ghostAlpha, SHAFT_GHOST));
     // The landing doors, on the storey in focus, facing the way the lift is turned. Two leaves that
     // part: closed unless the feed says this car is standing here with its doors open.
     const reading = this.statuses?.get(o.feedId ?? '');
@@ -1477,22 +2080,34 @@ export class SceneLayer implements CustomLayerInterface {
     // batch the floor in cells so the frustum and the shadow passes can leave the rest alone. From
     // above, everything is in the frame and one mesh per material is cheapest.
     this.batch.chunk = walk ? 20 : 0;
-    const exterior = exteriorWalls(project);
-    const index = floorIndex(project),
+    if (this.cachedFor !== project) {
+      this.clearSiteFixtures();
+      this.cachedFor = project;
+      this.cachedExterior = exteriorWalls(project);
+      this.cachedIndex = floorIndex(project);
+      this.invalidateExteriors(project);
+      this.cachedStackWalls = null;
+      this.objectPosCache.clear();
+    }
+    const exterior = this.cachedExterior!;
+    const index = this.cachedIndex!,
       floors = index.floors;
     const buildings = new Map(project.buildings.map(b => [b.id, b]));
     const barriers = new Map(project.barriers.map(b => [b.id, b]));
+    this.barriersById = barriers;
     const finishes = new Map(
       project.barriers.map(b => {
         const preset = buildings.get(floors.get(b.floorId ?? '')?.buildingId ?? '')?.exteriorPreset;
         return [
           b.id,
           exterior.has(b.id)
-            ? preset
-              ? EXTERIOR_PRESETS[preset]
-              : b.material
-                ? { material: b.material, color: b.color ?? '#c8c3b7' }
-                : EXTERIOR_PRESETS.limestone
+            ? b.material && b.color
+              ? { material: b.material, color: b.color }
+              : preset
+                ? EXTERIOR_PRESETS[preset]
+                : b.material
+                  ? { material: b.material, color: b.color ?? '#c8c3b7' }
+                  : EXTERIOR_PRESETS.limestone
             : {
                 material: b.material ?? (b.kind === 'wall' ? ('plaster' as const) : undefined),
                 // An interior wall is plastered, and plaster is near-white. COLORS.wall is the grey
@@ -1571,55 +2186,57 @@ export class SceneLayer implements CustomLayerInterface {
     // above is set against the basemap — a small pale plate over a pale map — and at eye level that
     // same plate fills the lower half of the frame and clips to white. A clipped floor has no
     // contrast left to give: it is the flat grey field you see when you stand in one.
-    if (this.renderer) this.renderer.toneMappingExposure = walk ? 0.68 : 0.9;
+    if (this.renderer) this.renderer.toneMappingExposure = walk ? 0.7 : 0.96;
     this.scene.environment = this.environmentMap(evening);
     this.scene.environmentRotation.set(Math.PI / 2, 0, 0);
     this.scene.environmentIntensity = this.poolLitOnly ? 0 : air.environment;
-    const sky = new THREE.HemisphereLight(air.sky, air.ground, this.poolLitOnly ? 0 : air.hemisphere);
+    // Reuse persistent scene lights & shadow-map render target across floor switches so changing
+    // floors never reallocates a 2048² GPU framebuffer or triggers WebGL shader recompilation.
+    const sky = this.skyLight ?? new THREE.HemisphereLight(air.sky, air.ground, 0);
+    sky.color.set(air.sky);
+    sky.groundColor.set(air.ground);
+    sky.intensity = this.poolLitOnly ? 0 : air.hemisphere;
     sky.position.set(0, 0, 1);
     sky.layers.enableAll();
     this.scene.add(sky);
     this.skyLight = sky;
-    // The building's own lighting, which does not care what the sun is doing. Offices, shop floors
-    // and garages burn their lights around the clock, and Kerros draws buildings from the inside —
-    // so a storey in section at midnight is lit by this and stays readable, while outside goes dark.
-    // A ceiling light lands most of itself on the floor, so the floor comes out the brightest plane
-    // in the room — which is true of the light and false of the picture, because a real floor is the
-    // darkest one. Looking down into a cutaway that does not matter; the plate is a small patch in a
-    // big frame. At eye level it is half the frame, and it blew out. Walking, the lamps come down and
-    // the luminous ceiling carries the reading of a lit interior instead.
-    const room = new THREE.HemisphereLight(
-      air.interior,
-      air.interiorBounce,
-      walk && this.lampLit ? air.interiorLevel * 0.45 : air.interiorLevel,
-    );
+    const room = this.roomLight ?? new THREE.HemisphereLight(air.interior, air.interiorBounce, 0);
+    room.color.set(air.interior);
+    room.groundColor.set(air.interiorBounce);
+    room.intensity =
+      walk && this.lampLit
+        ? air.interiorLevel * 0.45
+        : !walk && !evening
+          ? air.interiorLevel * 0.46
+          : air.interiorLevel;
     room.position.set(0, 0, 1);
     this.scene.add(room);
     this.roomLight = room;
     const beam = sunlight(sun);
-    const light = new THREE.DirectionalLight(beam.color, this.poolLitOnly ? 0 : beam.intensity);
-    light.position.set(...beam.position);
-    // A cool sky-bounce fill placed strictly opposite the sun's azimuth. Real skies and streets bounce
-    // blue ambient light into the shadow side; without it unlit brick and stone façades collapse flat.
-    const fill = new THREE.DirectionalLight(
-      evening ? '#6478a8' : '#a8c8ef',
-      this.poolLitOnly ? 0 : evening ? 0.18 : 0.26,
-    );
+    const fill = this.fillLight ?? new THREE.DirectionalLight('#a8ccf5', 0);
+    fill.color.set(evening ? '#6478a8' : '#a8ccf5');
+    fill.intensity = this.poolLitOnly ? 0 : evening ? 0.22 : 0.48;
     fill.layers.enableAll();
     fill.position.set(-beam.position[0], -beam.position[1], 55);
     this.scene.add(fill);
     this.fillLight = fill;
-    light.layers.enableAll();
-    light.castShadow = true;
-    light.shadow.autoUpdate = false; // redrawn by refreshShadows(), not by every lamp that moves
-    light.shadow.mapSize.set(2048, 2048);
-    light.shadow.bias = -0.00015;
-    light.shadow.normalBias = 0.025;
-    // The frustum is fitted to the finished model below; this is only a safe starting box.
-    Object.assign(light.shadow.camera, { left: -140, right: 140, top: 140, bottom: -140, near: 1, far: 500 });
+    let light = this.sun;
+    if (!light) {
+      light = new THREE.DirectionalLight(beam.color, 0);
+      light.layers.enableAll();
+      light.castShadow = true;
+      light.shadow.autoUpdate = false;
+      light.shadow.mapSize.set(2048, 2048);
+      light.shadow.bias = -0.00025;
+      light.shadow.normalBias = 0.03;
+      Object.assign(light.shadow.camera, { left: -140, right: 140, top: 140, bottom: -140, near: 1, far: 500 });
+      this.sun = light;
+    }
+    light.color.set(beam.color);
+    light.intensity = this.poolLitOnly ? 0 : beam.intensity;
+    light.position.set(...beam.position);
     this.scene.add(light);
     this.scene.add(light.target);
-    this.sun = light;
     // A level is below grade if its own floor sits under 0 — used to keep buried levels out of the
     // above-ground views (see the visibility rules below).
     const belowGrade = (fid: string | null) => !!fid && (floors.get(fid)?.elevation ?? 0) < 0;
@@ -1792,7 +2409,10 @@ export class SceneLayer implements CustomLayerInterface {
             ].map(o => [o.id, o] as const),
           ).values(),
         ];
+    const cacheSite = !buried && project.buildings.length > 1;
+    if (cacheSite) this.attachSiteFixtures(evening, index.objects.get(null) ?? []);
     for (const o of visibleObjects) {
+      if (cacheSite && staticSiteFixture(o)) continue;
       if (buried && (o.floorId === null || (activeF && floors.get(o.floorId)?.buildingId !== activeF.buildingId)))
         continue;
       // The mirror of the rule above: standing above ground you cannot see through the earth, so
@@ -1885,6 +2505,11 @@ export class SceneLayer implements CustomLayerInterface {
       }
       if (o.kind === 'fixture' || o.kind === 'landscape') {
         if (ghosted) continue;
+        // Hide elevated site-level facade fixtures (e.g. upper tower clocks or vertical signs) when cut away below them
+        if (o.floorId === null && floorId !== null && (o.baseHeight ?? 0) > 0) {
+          const activeFl = floors.get(floorId);
+          if (activeFl && (o.baseHeight ?? 0) > activeFl.elevation + activeFl.height + 0.5) continue;
+        }
         const fixture = makeFixture(
           o,
           pt => this.xy(pt),
@@ -2067,8 +2692,8 @@ export class SceneLayer implements CustomLayerInterface {
         for (const plate of openCeiling(this.withVoids(project, o.rings, ceilingFloor.id, index.primary, 'ceiling')))
           this.surface(
             plate,
-            roof - nestingLift(objectArea(o)),
-            SLAB,
+            roof - 0.06 - nestingLift(objectArea(o)),
+            0.055,
             '#f0f1ee',
             `ceiling:${o.id}`,
             undefined,
@@ -2111,7 +2736,7 @@ export class SceneLayer implements CustomLayerInterface {
         if (level.id === under?.id || over.some(f => f.id === level.id) || contextFloors.has(level.id)) continue;
         const z = relative(level.id);
         const finish = (index.objects.get(level.id) ?? []).find(
-          o => o.kind === 'zone' && !o.parentId && !o.slope && o.material,
+          o => (o.kind === 'zone' || o.kind === 'room') && !o.parentId && !o.slope && o.material,
         );
         for (const plate of shellPlate(project, level.id, index.primary, { lowest: -Infinity }))
           this.surface(
@@ -2137,11 +2762,17 @@ export class SceneLayer implements CustomLayerInterface {
               : [[ring]])
               this.surface(
                 plate,
-                walkSoffit(z, level.height),
-                SLAB,
-                '#e4e2db',
+                walkSoffit(z, level.height) - 0.06,
+                0.055,
+                '#f0f1ee',
                 `connection-ceiling:${level.id}`,
-                'ceiling',
+                undefined,
+                false,
+                false,
+                lit,
+                false,
+                undefined,
+                floorAxis(level.id),
               );
         }
       }
@@ -2149,17 +2780,23 @@ export class SceneLayer implements CustomLayerInterface {
         for (const ring of floorOutline(project, atrium.roof.id))
           this.surface(
             [ring],
-            relative(atrium.roof.id) + atrium.roof.height + LIFT,
-            SLAB,
-            '#e4e2db',
+            relative(atrium.roof.id) + atrium.roof.height + LIFT - 0.06,
+            0.055,
+            '#f0f1ee',
             `atrium-roof:${atrium.roof.id}`,
-            'ceiling',
+            undefined,
+            false,
+            false,
+            lit,
+            false,
+            undefined,
+            floorAxis(atrium.roof.id),
           );
     }
     // A carried level brings its walls too, or its rooms read as floating colour — the level below a
     // mezzanine, and the mezzanine hanging inside the storey you are looking at.
     const allPieces = [
-      ...wallPieces(project, floorId, stack),
+      ...(stack ? (this.cachedStackWalls ??= wallPieces(project, null, true)) : wallPieces(project, floorId)),
       ...(under ? wallPieces(project, under.id, false) : []),
       ...over.flatMap(f => wallPieces(project, f.id, false)),
       // Distant atrium levels retain their authored envelope and open railings. A synthetic
@@ -2190,22 +2827,26 @@ export class SceneLayer implements CustomLayerInterface {
       if (structureOverview && p.floorId !== floorId && !exterior.has(p.id)) continue;
       const finish = finishes.get(p.id)!;
       const barrier = barriers.get(p.id)!;
-      // Enclose the service gap between a suspended ceiling and the next structural slab. It
-      // becomes visible while climbing; without this perimeter band the basement exposes sky.
+      // Enclose the service gap between a wall's top and the next storey's wall base so no bright
+      // sky crack opens between storeys when walking inside or looking across a courtyard.
       const own = floors.get(p.floorId ?? '');
-      if (walk && own && !own.mezzanine && exterior.has(p.id) && p.height >= own.height - SLAB - 0.01) {
+      if (walk && own && !own.mezzanine && exterior.has(p.id) && p.height >= own.height - 0.35) {
         const next = project.floors
           .filter(f => f.buildingId === own.buildingId && !f.mezzanine && f.elevation > own.elevation)
           .sort((a, b) => a.elevation - b.elevation)[0];
-        const gap = next ? next.elevation - own.elevation - p.height - SLAB : 0;
+        const gap = next ? next.elevation - own.elevation - p.height : 0;
         if (gap > 0.01)
           this.surface(
             [p.ring],
             relative(p.floorId) + wallBase(p.floorId) + p.height,
-            gap,
+            gap + 0.01,
             finish.color,
             `plenum:${p.id}`,
             finish.material,
+            false,
+            false,
+            undefined,
+            true,
           );
       }
       // Every wall but the active floor's turns translucent in the stacked view — including the
@@ -2239,6 +2880,36 @@ export class SceneLayer implements CustomLayerInterface {
           p.id,
           p.floorId === null,
         );
+        // Interior gallery balustrades carry sleek tempered glass panels inset within the bronze rails.
+        if (p.floorId !== null && !wallGhost && p.height - p.base <= 1.25) {
+          const [ra, rb] = barrierEnds(project, barrier);
+          const len = distance(ra, rb);
+          if (len > 0.12) {
+            const rot = (Math.atan2(rb[1] - ra[1], rb[0] - ra[0]) * 180) / Math.PI;
+            const ux = (rb[0] - ra[0]) / len,
+              uy = (rb[1] - ra[1]) / len;
+            const along = p.ring.map(pt => (pt[0] - ra[0]) * ux + (pt[1] - ra[1]) * uy);
+            const s0 = Math.max(0, Math.min(...along)),
+              s1 = Math.min(len, Math.max(...along));
+            if (s1 - s0 > 0.12) {
+              const sm = (s0 + s1) / 2;
+              const glassBase = p.base + wallBase(p.floorId) + (stack ? 0 : relative(p.floorId)) + 0.09;
+              const glassH = Math.max(0.1, p.height - p.base - 0.19);
+              this.addBox(
+                [ra[0] + ux * sm, ra[1] + uy * sm],
+                s1 - s0 - 0.04,
+                0.018,
+                rot,
+                glassBase,
+                glassH,
+                this.materials.glass(evening, false),
+                p.id,
+                false,
+                false,
+              );
+            }
+          }
+        }
         continue;
       }
       this.surface(
@@ -2263,32 +2934,31 @@ export class SceneLayer implements CustomLayerInterface {
           : null,
       );
     }
-    // Roofs cover their building in the site view and stacked view; cutaways expose the interior.
-    if (!buried && (stack || floorId === null))
-      for (const b of project.buildings)
-        if (b.roof && (!stack || !activeF || b.id !== activeF.buildingId)) {
-          const roof = makeRoof(b.roof, pt => this.xy(pt), b.id, this.materials);
-          for (const leftover of this.batch.addObject(roof, b.id, true)) this.scene.add(leftover);
+    // Roofs cover their building in the site view, stacked view, and on neighboring buildings visible
+    // through windows and arched portals during interior Walk Mode.
+    if (!buried) {
+      for (const b of project.buildings) {
+        const neighbor = walk && activeF && b.id !== activeF.buildingId;
+        if (b.roof && (stack || floorId === null || neighbor) && b.id !== activeF?.buildingId) {
+          this.exteriorObject(b.id, 'roof', () => makeRoof(b.roof!, pt => this.xy(pt), b.id, this.materials));
         }
+        if (!b.parts?.length) continue;
+        const cut = !stack && !neighbor && activeF ? activeF.elevation + activeF.height : undefined;
+        this.exteriorObject(b.id, `parts:${cut ?? 'full'}`, () =>
+          makeBuildingParts(b.parts!, pt => this.xy(pt), b.id, this.materials, cut),
+        );
+      }
+    }
     // Only the lower envelope is needed beneath a cutaway. Keep its authored façade and glazing;
     // interior partitions and duplicate ceiling plates were both hidden work and sources of seams.
     if (lower.size) this.envelope(project, lower, exterior, finishes);
-    // The site view has to show the site. Until now only *authored* roof geometry drew here, so a
-    // building whose roof was never modelled — which is most of them — disappeared completely and the
-    // parcel read as an empty lot. Build the massing from the floor stack instead: the same façade
-    // envelope used beneath a cutaway, capped at each building's roofline.
-    if (!stack && floorId === null && !buried) {
-      const aboveGround = new Map(project.floors.filter(fl => fl.elevation >= 0).map(fl => [fl.id, fl]));
+    // The site and an interior walk share the same neighboring shells, including a
+    // flat cap for buildings without an authored roof.
+    if (!stack && !buried && (floorId === null || (walk && activeF && project.buildings.length > 1))) {
+      const aboveGround = new Map(
+        project.floors.filter(fl => fl.elevation >= 0 && fl.buildingId !== activeF?.buildingId).map(fl => [fl.id, fl]),
+      );
       this.envelope(project, aboveGround, exterior, finishes);
-      for (const b of project.buildings) {
-        if (b.roof) continue; // an authored roof is better than a flat cap; leave it to makeRoof
-        const top = project.floors
-          .filter(fl => fl.buildingId === b.id && fl.elevation >= 0)
-          .sort((x, y) => x.elevation - y.elevation)
-          .at(-1);
-        const rings = top && index.outlines.get(top.id)?.rings;
-        if (top && rings) this.surface(rings, top.elevation + top.height, SLAB, '#747976', b.id, 'roof');
-      }
     }
     // Excavate around the whole below-grade complex (all deck plates plus any ramps reaching the
     // surface), not just the active floor's plate — otherwise a garage or driveway that extends past
@@ -2418,17 +3088,19 @@ export class SceneLayer implements CustomLayerInterface {
         const size = bounds.getSize(new THREE.Vector3()),
           center = bounds.getCenter(new THREE.Vector3());
         const reach = Math.max(24, size.z * 4);
+        if (!this.shadowMaterial) {
+          this.shadowMaterial = new THREE.ShadowMaterial({ depthWrite: false });
+          this.shadowMaterial.userData.shared = true;
+        }
+        this.shadowMaterial.color.set(evening ? '#1d2238' : '#283b56');
+        // Sky-tinted daylight shadow grounds buildings naturally in atmospheric sunlight.
+        this.shadowMaterial.opacity = evening ? 0.36 : 0.2 + 0.17 * air.day;
         const shadowPlane = new THREE.Mesh(
           new THREE.PlaneGeometry(size.x + reach * 2, size.y + reach * 2),
-          new THREE.ShadowMaterial({
-            color: evening ? '#282637' : '#3d4950',
-            // A weak sun casts a weak shadow, but daylight shadows still ground buildings cleanly.
-            opacity: evening ? 0.34 : 0.16 + 0.22 * air.day,
-            depthWrite: false,
-          }),
+          this.shadowMaterial,
         );
         // It is the ground, so it lies where the ground lies: at grade, which a walk has moved.
-        shadowPlane.position.set(center.x, center.y, ground + 0.012);
+        shadowPlane.position.set(center.x, center.y, ground + 0.004);
         shadowPlane.layers.set(OUTSIDE);
         shadowPlane.receiveShadow = true;
         shadowPlane.raycast = () => {};
@@ -2699,6 +3371,7 @@ export class SceneLayer implements CustomLayerInterface {
     return {
       revision: this.revision,
       drawCalls: this.renderer?.info.render.calls ?? 0,
+      triangles: this.renderer?.info.render.triangles ?? 0,
       geometries: this.renderer?.info.memory.geometries ?? 0,
       textures: this.renderer?.info.memory.textures ?? 0,
       animatedWater: this.hasWater,
@@ -2782,8 +3455,12 @@ export class SceneLayer implements CustomLayerInterface {
     // resizes (inspector opening, fullscreen) it would keep drawing into the old rectangle,
     // shearing the scene off the basemap. Re-sync to the shared canvas every frame (pixelRatio 1).
     const canvas = this.map?.getCanvas();
-    if (canvas) this.renderer.setViewport(0, 0, canvas.width, canvas.height);
-    const size = canvas ? `${canvas.clientWidth}:${canvas.clientHeight}` : '';
+    if (canvas) {
+      this.renderer.setViewport(0, 0, canvas.width, canvas.height);
+      this.canvasWidth = canvas.clientWidth;
+      this.canvasHeight = canvas.clientHeight;
+    }
+    const size = canvas ? `${this.canvasWidth}:${this.canvasHeight}` : '';
     if (
       !this.previousProjection.equals(this.worldToClip) ||
       this.previousScale !== this.scene.scale.z ||
@@ -2814,13 +3491,15 @@ export class SceneLayer implements CustomLayerInterface {
    *  object and has no occlusion to test. `visible` is the frustum only. */
   projectPoint(pt: Point, floorId: string | null): { x: number; y: number; visible: boolean } | null {
     if (!this.project || !this.map) return null;
+    const idx = this.cachedFor === this.project && this.cachedIndex ? this.cachedIndex : floorIndex(this.project);
     const z =
-      (this.stack ? (floorIndex(this.project).floors.get(floorId ?? '')?.elevation ?? 0) : floorId ? this.rebase : 0) +
-      wallBase(floorId);
+      (this.stack ? (idx.floors.get(floorId ?? '')?.elevation ?? 0) : floorId ? this.rebase : 0) + wallBase(floorId);
     const p = new THREE.Vector3(...this.xy(pt), this.present(z) * this.scene.scale.z).applyMatrix4(this.worldToClip);
+    const cw = this.canvasWidth || this.map.getCanvas().clientWidth,
+      ch = this.canvasHeight || this.map.getCanvas().clientHeight;
     return {
-      x: ((p.x + 1) / 2) * this.map.getCanvas().clientWidth,
-      y: ((1 - p.y) / 2) * this.map.getCanvas().clientHeight,
+      x: ((p.x + 1) / 2) * cw,
+      y: ((1 - p.y) / 2) * ch,
       visible: Math.abs(p.x) <= 1.05 && Math.abs(p.y) <= 1.05 && p.z < 1 && p.z > -1,
     };
   }
@@ -2829,13 +3508,15 @@ export class SceneLayer implements CustomLayerInterface {
     if (!this.project || !this.map) return null;
     const cached = this.markerCache.get(o.id);
     if (cached) return cached;
-    const xy = this.xy(objectPosition(this.project, o));
+    let pos = this.objectPosCache.get(o.id);
+    if (!pos) {
+      pos = objectPosition(this.project, o);
+      this.objectPosCache.set(o.id, pos);
+    }
+    const xy = this.xy(pos);
+    const idx = this.cachedFor === this.project && this.cachedIndex ? this.cachedIndex : floorIndex(this.project);
     const z =
-      (this.stack
-        ? (floorIndex(this.project).floors.get(o.floorId ?? '')?.elevation ?? 0)
-        : o.floorId
-          ? this.rebase
-          : 0) +
+      (this.stack ? (idx.floors.get(o.floorId ?? '')?.elevation ?? 0) : o.floorId ? this.rebase : 0) +
       wallBase(o.floorId) +
       (o.kind === 'camera' ? o.height : 0.5);
     const target = new THREE.Vector3(...xy, this.present(z) * this.scene.scale.z);
@@ -2870,9 +3551,11 @@ export class SceneLayer implements CustomLayerInterface {
         this.occlusionCache.set(o.id, visible);
       }
     }
+    const cw = this.canvasWidth || this.map.getCanvas().clientWidth,
+      ch = this.canvasHeight || this.map.getCanvas().clientHeight;
     const result = {
-      x: ((p.x + 1) / 2) * this.map.getCanvas().clientWidth,
-      y: ((1 - p.y) / 2) * this.map.getCanvas().clientHeight,
+      x: ((p.x + 1) / 2) * cw,
+      y: ((1 - p.y) / 2) * ch,
       visible,
     };
     this.markerCache.set(o.id, result);
@@ -2888,6 +3571,29 @@ export class SceneLayer implements CustomLayerInterface {
     raycaster.layers.enableAll();
     return raycaster.intersectObjects(this.pickables, false).map(hitEntity).find(Boolean) ?? null;
   }
+  private disposeCachedList(list: THREE.Object3D[]) {
+    for (const root of list) {
+      root.traverse(o => {
+        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
+          o.geometry.dispose();
+          (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => {
+            if (!m.userData.shared) m.dispose();
+          });
+          if (o instanceof THREE.InstancedMesh) o.dispose();
+        }
+      });
+    }
+  }
+  private clearSiteFixtures() {
+    this.siteFixtures.forEach(meshes => this.disposeCachedList(meshes));
+    this.siteFixtures.clear();
+  }
+  private clearGeometryCaches() {
+    this.clearSiteFixtures();
+    this.exteriorCache.forEach(({ meshes }) => this.disposeCachedList(meshes));
+    this.exteriorCache.clear();
+    this.exteriorKeys.clear();
+  }
   private disposeScene() {
     this.hasWater = false;
     this.passenger = undefined;
@@ -2900,6 +3606,7 @@ export class SceneLayer implements CustomLayerInterface {
     const geometries = new Set<THREE.BufferGeometry>(),
       materials = new Set<THREE.Material>();
     this.scene.traverse(o => {
+      if (o.userData.cached) return;
       if (o instanceof CabinMirror) o.getRenderTarget().dispose();
       if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
         geometries.add(o.geometry);
@@ -2911,7 +3618,8 @@ export class SceneLayer implements CustomLayerInterface {
         // its own dispose() frees — geometry/material disposal leaves them orphaned on each rebuild.
         if (o instanceof THREE.InstancedMesh) o.dispose();
       }
-      if (o instanceof THREE.Light && 'shadow' in o) (o as THREE.DirectionalLight).shadow?.dispose();
+      // Keep persistent scene sun shadow map alive across floor switches; only dispose fixture-light shadows.
+      if (o instanceof THREE.Light && o !== this.sun && 'shadow' in o) (o as THREE.DirectionalLight).shadow?.dispose();
     });
     geometries.forEach(g => g.dispose());
     materials.forEach(m => m.dispose());
@@ -2928,6 +3636,14 @@ export class SceneLayer implements CustomLayerInterface {
     clearTimeout(this.loopTimer);
     this.loopTimer = undefined;
     this.disposeScene();
+    this.sun?.shadow?.dispose();
+    this.sun = undefined;
+    this.skyLight = undefined;
+    this.roomLight = undefined;
+    this.fillLight = undefined;
+    this.clearGeometryCaches();
+    this.shadowMaterial?.dispose();
+    this.shadowMaterial = null;
     this.materials.dispose();
     this.cabinMaterials?.dispose();
     this.cabinMaterials = undefined;

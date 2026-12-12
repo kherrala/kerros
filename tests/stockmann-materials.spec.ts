@@ -22,7 +22,7 @@ test('Stockmann shows opposing ribbed escalators in a shared well beside a tiled
   await page.getByRole('button', { name: /Stockmann Helsinki.*Open/ }).click();
   await expect(page.locator('.map-wrap')).toHaveAttribute('data-frame', 'ready');
   await page.getByRole('button', { name: 'Active floor' }).click();
-  await page.locator('.place-option').filter({ hasText: 'Beauty & cosmetics' }).click();
+  await page.locator('.place-option').filter({ hasText: 'Beauty, cosmetics & luxury' }).click();
   await page.getByRole('button', { name: 'Walk', exact: true }).click();
   await page.evaluate(() => {
     const w = (window as any).__kerrosWalk;
@@ -62,7 +62,7 @@ test('Stockmann interior facades have one finish per face and every window stays
   await page.getByRole('button', { name: /Stockmann Helsinki.*Open/ }).click();
   await expect(page.locator('.map-wrap')).toHaveAttribute('data-frame', 'ready');
   await page.getByRole('button', { name: 'Active floor' }).click();
-  await page.locator('.place-option').filter({ hasText: 'Beauty & cosmetics' }).click();
+  await page.locator('.place-option').filter({ hasText: 'Beauty, cosmetics & luxury' }).click();
   await page.getByRole('button', { name: 'Walk', exact: true }).click();
   const result = await page.evaluate(async () => {
     const THREE = await import('/node_modules/.vite/deps/three.js' as string);
@@ -109,6 +109,7 @@ test('Stockmann interior facades have one finish per face and every window stays
       const from = new THREE.Vector3(...l.xy([a[0] + nx * reach, a[1] + ny * reach]), 2);
       const to = new THREE.Vector3(...l.xy(a), 2);
       const ray = new THREE.Raycaster(from, to.clone().sub(from).normalize(), 0, 1.2);
+      ray.layers.enableAll(); // Window panes are on the exterior lighting layer.
       const hits = ray.intersectObjects(l.scene.children, true).filter((h: any) => h.object.material);
       const first = hits[0];
       if (!first || !first.object.material.transparent || first.object.material.opacity >= 0.5)
@@ -155,7 +156,7 @@ test('the POV atrium shows supported storeys without floating well caps or ghost
   await page.getByRole('button', { name: /Stockmann Helsinki.*Open/ }).click();
   await expect(page.locator('.map-wrap')).toHaveAttribute('data-frame', 'ready');
   await page.getByRole('button', { name: 'Active floor' }).click();
-  await page.locator('.place-option').filter({ hasText: 'Menswear & denim' }).click();
+  await page.locator('.place-option').filter({ hasText: "Men's fashion & tailoring" }).click();
   await page.getByRole('button', { name: 'Walk', exact: true }).click();
   await page.evaluate(() => {
     const w = (window as any).__kerrosWalk;

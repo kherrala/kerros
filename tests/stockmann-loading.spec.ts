@@ -93,7 +93,7 @@ test('opens Stockmann and reuses its saved layout in both viewer hosts', async (
       }),
     { id: STOCKMANN_ID, name },
   );
-  expect(counts).toEqual([17, 4615, 7158, 32510]);
+  expect(counts).toEqual([17, 4398, 6186, 27324]);
 
   await page.goto('/app.html');
   requested.length = 0;

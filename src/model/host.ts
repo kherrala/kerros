@@ -153,5 +153,5 @@ export interface SitePlannerProps {
   renderStatusPanel?: (ctx: StatusPanelContext) => ReactNode;
   elevators?: ElevatorControls;
   /** Optional initial state for Live Code Mode and the local MCP bridge. */
-  initialCode?: { open?: boolean; source?: string; bridge?: boolean };
+  initialCode?: { open?: boolean; source?: string; bridge?: boolean; pickFromMap?: boolean };
 }

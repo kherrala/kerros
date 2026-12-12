@@ -38,6 +38,9 @@ const specEnums = () => ({
     'stone',
     'plaster',
     'timber',
+    'concrete',
+    'glass',
+    'metal',
     'oak',
     'tile',
     'terrazzo',
@@ -46,6 +49,8 @@ const specEnums = () => ({
     'carpet',
     'wallpaper',
   ],
+  roofShapes: ['pitched', 'skillion', 'dome', 'onion'],
+  roofMaterials: ['roof', 'glass', 'brick', 'stone', 'copper', 'zinc', 'tile', 'slate', 'metal'],
   fixtureModels: [
     'bed',
     'sofa',
@@ -63,9 +68,14 @@ const specEnums = () => ({
     'chimney',
     'vent',
     'post',
+    'column',
+    'canopy',
+    'sign',
+    'clock',
+    'vitrine',
   ],
   stairModels: ['straight', 'switchback', 'dogleg', 'spiral', 'escalator'],
-  doorTypes: ['hinged', 'sliding', 'double'],
+  doorTypes: ['hinged', 'sliding', 'double', 'storefront', 'revolving', 'arch', 'vestibule'],
   doorSides: ['front', 'back', 'left', 'right'],
   ambiencePresets: [...AMBIENCE_PRESETS],
   objectKinds: [...OBJECT_KINDS],
@@ -159,6 +169,12 @@ const specSections = () => ({
           'wall [id] (x0,y0) (x1,y1) ... [close] [thickness <len>] [height <len>] [material <mat>] [color "#hex"]',
       },
       {
+        name: 'room perimeter walls',
+        syntax: 'wall <id> around <room> [thickness <len>] [height <len>] [material <mat>] [color "#hex"]',
+        notes:
+          'Declare the independent room first. Outer edges are <id>_e0, <id>_e1, etc. Courtyard edges are <id>_h0_0, <id>_h0_1, etc. Bay windows on <id> follow only the outer edges.',
+      },
+      {
         name: 'curved arc wall',
         syntax: 'wall [id] (x0,y0) arc (x1,y1) radius <len> [cw|ccw] [major|minor] [segments <n>] ... [close]',
         notes:
@@ -192,8 +208,14 @@ const specSections = () => ({
       {
         name: 'room-side or named-wall door/window/gate',
         syntax:
-          '(door|window|gate) [id] ["Name"] on (<room>.<side> | <wallId>) at <pct%|len> [width <len>] [height <len>] [sill <len>] [type ...] [swing ...]',
+          '(door|window|gate) [id] ["Name"] on (<room>.<side> | <wallId>) at <pct%|len> [width <len>] [height <len>] [sill <len>] [color "#hex"] [type ...] [swing ...]',
         notes: 'Use named walls for doors/windows on polygonal or curved arc shells.',
+      },
+      {
+        name: 'architectural window bay array',
+        syntax:
+          'windows [id] ["Name"] on (<room>.<side> | <wallId>) bay <spacing> width <len> [height <len>] [sill <len>] [margin <len>] [min-edge <len>] [color "#hex"]',
+        notes: 'Skips doors and end margins. On named walls, min-edge skips short edges before bay placement.',
       },
     ],
   },
@@ -230,13 +252,25 @@ const specSections = () => ({
         notes: 'Rendered in 3D site view and stacked view; cut away cleanly when inspecting individual floors.',
       },
       {
-        name: 'conical / round tower roof',
-        syntax: 'cone at (cx, cy) radius <len> eave <elev> peak <elev> [segments 16]',
+        name: 'conical / domed / onion spire roof',
+        syntax:
+          '(cone|dome|onion) (at (cx, cy) radius <len> | polygon ...) eave <elev> peak <elev> [segments 20] [material roof|glass|brick|stone|copper|zinc|tile|slate|metal] [color "#hex"]',
+      },
+      {
+        name: 'skillion (single-slope shed roof)',
+        syntax:
+          'skillion (polygon ... | at (x,y) size W x D) [direction <deg>] [ridge (x0,y0) (x1,y1)] eave <elev> peak <elev> [material ...] [color "#hex"]',
+        notes: 'direction is degrees clockwise from local +Y pointing downhill (OSM roof:direction).',
       },
       {
         name: 'pitched / hipped / pyramidal / gabled roof section',
         syntax:
-          'section (polygon (x1,y1) ... | at (x,y) size W x D) (apex (ax,ay) | ridge (x0,y0) (x1,y1)) eave <elev> peak <elev>',
+          'section (polygon (x1,y1) ... | at (x,y) size W x D) (apex (ax,ay) | ridge (x0,y0) (x1,y1)) eave <elev> peak <elev> [material roof|glass|brick|stone|copper|zinc|tile|slate|metal] [color "#hex"]',
+      },
+      {
+        name: 'flat roof deck / terrace',
+        syntax:
+          'deck (polygon (x1,y1) ... | at (x,y) size W x D) eave <elev> [material roof|glass|brick|stone|copper|zinc|tile|slate|metal] [color "#hex"]',
       },
     ],
   },
@@ -245,18 +279,30 @@ const specSections = () => ({
       {
         name: 'project header & viewer defaults',
         syntax:
-          'project "Name" { origin (lng, lat [, bearing]) | bearing <deg> | facing north|south|east|west | basemap plan|map | view 2d|3d|walk | lighting auto|day|evening | city-buildings on|off | cadastre on|off | labels on|off | floor-plan on|off | excavation on|off | coverage on|off | datum "..." | initial <floor|site> }',
+          'project "Name" { origin (lng, lat [, bearing]) | bearing <deg> | facing north|south|east|west | camera bearing <deg> pitch <deg> | basemap plan|map | view 2d|3d|walk | lighting auto|day|evening | city-buildings on|off | cadastre on|off | labels on|off | floor-plan on|off | excavation on|off | coverage on|off | datum "..." | initial <floor|site> }',
       },
       { name: 'variables & grid', syntax: 'let bay = 4m  |  grid x [0, 5m, 10m] y [0, 4m, 8m]' },
       {
-        name: 'building & floors',
+        name: 'building, parts & provenance',
         syntax:
-          'building <id> ["Name"] [exterior <preset>]  |  floor <id> ["Name"] [extends <baseFloorId>] [building <id>] [elevation <len>] [height <len>] [code "1"] { ... }  |  site { ... }',
+          'building <id> ["Name"] [exterior <preset>] [source "<basemapId>"] { meta key "val" ... | part <id> ["Name"] polygon ... base <elev> height <len> [material ...] [color "#hex"] }  |  part <id> ["Name"] on <buildingId> ...',
+      },
+      {
+        name: 'floors & site',
+        syntax:
+          'floor <id> ["Name"] [extends <baseFloorId>] [building <id>] [elevation <len>] [height <len>] [code "1"] { ... }  |  site { ... }',
       },
       {
         name: 'macros & control flow',
         syntax:
           'template name(p1, p2) { ... }  |  use name(a, b)  |  for i in 1..4 { ... }  |  if a == b { ... } else { ... }',
+        notes:
+          'Use quoted IDs such as floor "f{i}" inside a top-level range loop. The index is available in floor headers and bodies.',
+      },
+      {
+        name: 'point list loop',
+        syntax: 'for i, x, y in (x0, y0) (x1, y1) ... { ... }',
+        notes: 'Inside a floor, site or template, repeat the body for each coordinate pair. The index starts at zero.',
       },
       {
         name: 'ontology',

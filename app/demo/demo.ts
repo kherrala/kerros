@@ -1,32 +1,30 @@
+import { compileDsl } from '../../src/dsl';
 import { stockmannNavigation } from './stockmannNavigation';
 import { stockmannFitout, stockmannMezzanine } from './stockmannFitout';
 import { STOCKMANN_ID } from './ids';
+import { STOCKMANN_DSL } from './stockmannDsl';
 import { attachOntology } from './ontology';
 import { stockmannGuardrails } from './stockmannGuardrails';
 import { stockmannGarage } from './stockmannGarage';
-import type { ModelKind, ObjectKind, Point, ProjectDocument, Ring, SiteObject } from '@kerros/schema';
+import type { ObjectKind, Point, ProjectDocument, Ring, SiteObject } from '@kerros/schema';
 import {
-  addBarrier,
   addNavEdge,
   addNavNode,
-  barrierEnds,
   centroid,
   chainVertical,
   closeRing,
   createObject,
   distance,
-  geoOrigin,
   isArea,
   isVertical,
   navPath,
   normalizeBoundaries,
   objectPosition,
-  PITCH,
   pointInRing,
   primaryShafts,
   rectangle,
-  runFor,
   segmentProjection,
+  barrierEnds,
 } from '@kerros/schema';
 
 // The reference app's default new project lives in blank.ts, so the picker can offer an empty site
@@ -35,6 +33,7 @@ import {
 import { newProject } from './blank';
 export { newProject };
 export { createObject } from '@kerros/schema';
+
 function poly(
   p: ProjectDocument,
   kind: ObjectKind,
@@ -53,209 +52,8 @@ function poly(
   p.objects.push(object);
   return object;
 }
-function attached(
-  p: ProjectDocument,
-  kind: 'door' | 'gate' | 'window',
-  name: string,
-  point: Point,
-  floorId: string | null,
-  width = 1.1,
-) {
-  const nearest = p.barriers
-    .filter(b => b.floorId === floorId && b.kind === (kind === 'gate' ? 'fence' : 'wall'))
-    .map(b => ({ b, ...segmentProjection(point, ...barrierEnds(p, b)) }))
-    .sort((a, b) => a.distance - b.distance)[0];
-  if (!nearest) return;
-  const object = createObject(kind, nearest.point, floorId, name);
-  object.barrierId = nearest.b.id;
-  object.offset = nearest.t * nearest.length;
-  object.width = width;
-  if (kind === 'door' && width >= 2) object.doorType = 'double';
-  if (kind !== 'window') object.feedId = `feed-${object.id}`;
-  p.objects.push(object);
-  return object;
-}
 
-const FACADE = (b: { name: string; thickness: number; color?: string }) => {
-  b.name = 'Facade wall';
-  b.thickness = 0.45;
-  b.color = '#a6acb8';
-};
-function outlineWalls(p: ProjectDocument, f: string, ring: Point[]) {
-  const from = p.barriers.length;
-  const closed = closeRing(ring);
-  for (let i = 1; i < closed.length; i++) addBarrier(p, closed[i - 1], closed[i], f, 'wall');
-  p.barriers.slice(from).forEach(FACADE);
-}
-function partitions(p: ProjectDocument, f: string, segments: [Point, Point][]) {
-  const from = p.barriers.length;
-  for (const [a, b] of segments) addBarrier(p, a, b, f, 'wall');
-  p.barriers
-    .slice(from)
-    .filter(b => !b.color)
-    .forEach(b => {
-      b.name = 'Partition';
-      b.thickness = 0.18;
-      b.height = (p.floors.find(floor => floor.id === f)?.height ?? 3.68) - 0.18;
-      b.color = '#c3c8d0';
-    });
-}
-// Portrait windows in an even rhythm along every facade edge, skipping doors and wall junctions.
-/** `bay` is the centre-to-centre spacing of the openings; width/height their proportions. Defaults
- *  suit a domestic façade — a tall civic one states its own. */
-function windowsAlong(
-  p: ProjectDocument,
-  f: string,
-  ring: Point[],
-  name: string,
-  { width = 1.4, height = 0, bay = 3.4 } = {},
-) {
-  const closed = closeRing(ring);
-  for (let i = 1; i < closed.length; i++) {
-    const [a, b] = [closed[i - 1], closed[i]];
-    const len = distance(a, b);
-    if (len < 4.5) continue;
-    const count = Math.max(1, Math.floor((len - 2.4) / bay));
-    const step = (len - 2.4) / count;
-    for (let k = 0; k <= count; k++) {
-      const t = 1.2 + k * step;
-      const point: Point = [a[0] + ((b[0] - a[0]) * t) / len, a[1] + ((b[1] - a[1]) * t) / len];
-      const nearest = p.barriers
-        .filter(x => x.floorId === f && x.kind === 'wall')
-        .map(x => ({ b: x, ...segmentProjection(point, ...barrierEnds(p, x)) }))
-        .sort((x, y) => x.distance - y.distance)[0];
-      if (!nearest || nearest.distance > 0.1) continue;
-      const offset = nearest.t * nearest.length;
-      if (offset < 0.9 || offset > nearest.length - 0.9) continue;
-      if (
-        p.objects.some(
-          o => o.barrierId === nearest.b.id && Math.abs((o.offset ?? 0) - offset) < (o.width + 1.4) / 2 + 0.2,
-        )
-      )
-        continue;
-      const window = createObject('window', nearest.point, f, name);
-      window.barrierId = nearest.b.id;
-      window.offset = offset;
-      window.width = width;
-      if (height) window.height = height;
-      p.objects.push(window);
-    }
-  }
-}
-export function createDemo(): ProjectDocument {
-  const p = createCampus();
-  // Describe the building as well as draw it: vertical cores become zones, doors become portals, so
-  // the structure panel and the router have something real to work with.
-  attachOntology(p);
-  return p;
-}
-
-// ——— Stockmann Helsinki: modelled on the real Stockmann department store in central Helsinki. The
-// footprint is the actual MML building outline (mtk_id 417563654), so it sits exactly on the
-// basemap parcel. Seven retail floors plus a food-hall basement ring a central glass-roofed atrium;
-// escalators and lift/stair cores cluster around the void, echoing the store's real layout.
-const STK: Point[] = [
-  [21.3, -56.7],
-  [-15.8, -42.8],
-  [-23.8, -34.8],
-  [-24.5, -36],
-  [-24.5, -34.2],
-  [-51.6, 2.5],
-  [3.6, 41.9],
-  [4.4, 40.7],
-  [5.9, 41.7],
-  [4.9, 43.2],
-  [34.6, 64.6],
-  [35.6, 63.1],
-  [36.8, 63.9],
-  [40.7, 59],
-  [42.5, 60.5],
-  [57.2, 40.2],
-];
-// The glass-roofed light well, punched through every floor so the void reads top to bottom.
-const ATRIUM: Point[] = [
-  [-9, -9],
-  [17, -9],
-  [17, 17],
-  [-9, 17],
-];
-// Structural columns ringing the atrium (posts on the slab just outside the void).
-const PILLARS: Point[] = [
-  [-11, -11],
-  [4, -11],
-  [19, -11],
-  [19, 4],
-  [19, 19],
-  [4, 19],
-  [-11, 19],
-  [-11, 4],
-];
-// Two enclosed service cores (lift + stair + WC), walled off with partitions — the interior walls
-// that in a department store only really exist around the cores.
-const CORE_E: Point[] = [
-  [20, -4],
-  [31, -4],
-  [31, 17],
-  [20, 17],
-];
-const CORE_W: Point[] = [
-  [-37, -14],
-  [-27, -14],
-  [-27, -1],
-  [-37, -1],
-];
-const boxWalls = (r: Point[]): [Point, Point][] => r.map((pt, i) => [pt, r[(i + 1) % r.length]] as [Point, Point]);
-// The central escalator spine plus a spiral stair at each end, alongside the atrium.
-// name, x, y, rotation, which way it carries you. A bank runs alternate ways so you step off one
-// and turn to step onto the next, and the direction is stated rather than read out of the name.
-//
-// The banks stand clear of the void, not over it. A flight runs along the object's DEPTH axis with a
-// comb plate at each end, so the run reaches half its length either side of the position given here —
-// standing at y -12 and 20 the inner end of every run, and the landing on it, hung over the atrium on
-// each of the floors that punch the void through their plate, and you stepped off into a hole.
-const STK_ESCALATORS: [string, number, number, number, 'up' | 'down'][] = [
-  ['Escalator up', 6, -18, 0, 'up'],
-  ['Escalator down', 11, -18, 180, 'down'],
-  ['Escalator up', 6, 26, 0, 'up'],
-  ['Escalator down', 11, 26, 180, 'down'],
-];
-/** The flat comb plate at each end of an escalator run, in metres — the length `SceneLayer.flight()`
- *  takes out of the footprint before it lays the steps out, so the incline is `depth - 2 * COMB`. */
-const COMB = 1;
-// Clear of the escalator bank and sized like the feature stair it is. At 2.2 m across and two
-// metres from the escalators' flank, the spirals were a pair of fire-escape ladders crowding the
-// spine; a department store's spiral is a 3.6 m drum you can pass someone on, standing on its own.
-const STK_SPIRALS: Point[] = [
-  [16.5, -11],
-  [16.5, 19],
-];
-const STK_SPIRAL_SIZE = 3.6;
-// id, name, elevation, storey height, colour, isOffice
-// Both mezzanine halls are 7.2 m high, with the gallery at half height. After the
-// 180 mm slab this leaves about 3.4 m of clear space on either level.
-// Every storey shares one brightness: an elevation-graded ladder read as the lower floors being
-// badly lit rather than lower, and a visitor stepping between levels expects the same daylight.
-// Every level wears a light cool neutral — daylight grey rather than the warm putty these plates
-// used to carry, which under a strong sun read as beige and made a whole department store look like
-// a model made of cardboard. Offices sit a shade bluer than retail, and basements only a step darker
-// so below-grade still reads below-grade.
-const STK_FLOORS: [string, string, number, number, string, boolean][] = [
-  ['floor-basement', 'Herkku food market', -11.4, 7.2, '#d2d8de', false],
-  ['floor-b1', 'Electronics & services', -4.2, 4.2, '#d2d8de', false],
-  ['floor-ground', 'Beauty & cosmetics', 0, 7.2, '#e1e6ea', false],
-  ['floor-01', 'Womenswear', 7.2, 4.2, '#e1e6ea', false],
-  ['floor-02', 'Menswear & denim', 11.4, 4.2, '#e1e6ea', false],
-  ['floor-03', 'Shoes & accessories', 15.6, 4.2, '#e1e6ea', false],
-  ['floor-04', 'Kids & sport', 19.8, 4.2, '#e1e6ea', false],
-  ['floor-05', 'Home & interior', 24, 4.2, '#e1e6ea', false],
-  ['floor-06', 'Books, toys & café', 28.2, 4.2, '#e1e6ea', false],
-  ['floor-07', 'Offices · buying & admin', 32.4, 4.2, '#dfe6ec', true],
-  ['floor-08', 'Offices · marketing & HR', 36.6, 4.2, '#dfe6ec', true],
-  ['floor-09', 'Offices · management & F8 lounge', 40.8, 4.2, '#dfe6ec', true],
-];
-// A floor plate is the footprint with the atrium (and, for offices, the cores) punched out.
-/** Push a ring outward from its centre by `metres` — a serviceable buffer for the broadly convex
- *  footprints these demos use, without pulling in a polygon-offset library for one call. */
+/** Push a ring outward from its centre by `metres`. */
 function outset(ring: Point[], metres: number): Point[] {
   const c = centroid(ring);
   return ring.map(pt => {
@@ -265,92 +63,50 @@ function outset(ring: Point[], metres: number): Point[] {
     return [pt[0] + (dx / len) * metres, pt[1] + (dy / len) * metres] as Point;
   });
 }
-function plate(p: ProjectDocument, kind: 'zone' | 'room', f: string, name: string, holes: Point[][], color: string) {
-  const object = createObject(kind, centroid(STK), f, name);
-  const xs = STK.map(pt => pt[0]),
-    ys = STK.map(pt => pt[1]);
-  object.width = Math.max(...xs) - Math.min(...xs);
-  object.depth = Math.max(...ys) - Math.min(...ys);
-  object.rings = [
-    closeRing(STK.map(pt => [...pt] as Point)),
-    ...holes.map(h => closeRing(h.map(pt => [...pt] as Point))),
-  ];
-  object.color = color;
-  p.objects.push(object);
-  return object;
-}
-function pillars(p: ProjectDocument, f: string, height: number) {
-  for (const [x, y] of PILLARS) {
-    const o = createObject('fixture', [x, y], f, 'Column');
-    o.model = 'post' as ModelKind;
-    o.width = o.depth = 0.8;
-    o.height = height;
-    o.color = '#c4cad0';
-    p.objects.push(o);
-  }
-}
-function core(
-  p: ProjectDocument,
-  f: string,
-  ring: Point[],
-  lifts: [string, Point][],
-  stair: [string, Point],
-  wc: Point,
-  all: string[],
-  entrance?: Point,
-) {
-  const coreWalls = p.barriers.length;
-  partitions(p, f, boxWalls(ring));
-  // A core boxed in by four walls and no door is a sealed shaft — the plan describes a stairwell
-  // nobody can enter. The authored route graph hid that by wiring the landings together directly.
-  const built = p.barriers.slice(coreWalls);
-  const longest = built.sort(
-    (x, y) => distance(...(barrierEnds(p, y) as [Point, Point])) - distance(...(barrierEnds(p, x) as [Point, Point])),
-  )[0];
-  if (longest) {
-    const [wa, wb] = barrierEnds(p, longest) as [Point, Point];
-    const at = segmentProjection(entrance ?? [(wa[0] + wb[0]) / 2, (wa[1] + wb[1]) / 2], wa, wb);
-    const door = createObject('door', at.point, f, `${stair[0]} core door`);
-    door.barrierId = longest.id;
-    door.offset = at.t * at.length;
-    p.objects.push(door);
-  }
-  // The core walls, door and washroom belong to each storey; the lift and the stair do not. A shaft
-  // is ONE object standing in one place and reaching a list of levels — `servedFloorIds` has always
-  // said so, and repeating it per storey was a workaround from before anything read that list. Built
-  // on the lowest level it serves, which is where its flights count up from.
-  if (f === all[0]) {
-    lifts.forEach(([name, pt]) => {
-      const l = createObject('elevator', pt, f, name);
-      l.servedFloorIds = all;
-      l.feedId = name.replace(/\s/g, '-').toLowerCase();
-      p.objects.push(l);
-    });
-    const s = createObject('stairs', stair[1], f, stair[0]);
-    s.stairModel = 'switchback';
-    s.servedFloorIds = all;
-    p.objects.push(s);
-  }
-  const toilet = createObject('fixture', wc, f, 'Washrooms');
-  toilet.model = 'toilet' as ModelKind;
-  toilet.width = 1.6;
-  toilet.depth = 1;
-  toilet.height = 1;
-  p.objects.push(toilet);
-}
 
-/** Where a shaft sets you down. A lift or a stair lands inside its own footprint; an escalator lands
- *  a run away at each end, on the comb plates `SceneLayer.flight()` lays out along the object's DEPTH
- *  axis — and it is those, not the middle of the truss, that need floor under them. */
-function landings(o: SiteObject): Point[] {
-  if (o.stairModel !== 'escalator') return [o.position];
-  const rad = (o.rotation * Math.PI) / 180;
-  const reach = o.depth / 2 - Math.min(COMB, o.depth / 4) / 2;
-  return [1, -1].map(
-    side => [o.position[0] + Math.sin(rad) * reach * side, o.position[1] - Math.cos(rad) * reach * side] as Point,
-  );
-}
-/** Is there floor under this point on that level — inside some area's outline and clear of its holes? */
+// Surveyed MML/OSM Stockmann footprint (mtk_id 417563654), split at [44.6, 6.3] along Mannerheimintie
+// where the preserved 1897 Argos Building meets Sigurd Frosterus's 1930 clinker brick block.
+const STK: Point[] = [
+  [21.3, -56.7],
+  [-15.8, -42.8],
+  [-23.8, -34.8],
+  [-51.6, 2.5],
+  [3.6, 41.9],
+  [42.5, 60.5],
+  [57.2, 40.2],
+  [44.6, 6.3],
+];
+const ATRIUM: Point[] = [
+  [-9, -9],
+  [17, -9],
+  [17, 17],
+  [-9, 17],
+];
+const ENT: Point[] = [
+  [-16, -16],
+  [24, -16],
+  [24, 24],
+  [-16, 24],
+];
+
+const PLATE_COLORS: Record<string, string> = {
+  'floor-basement': '#d2d8de',
+  'floor-b1a': '#e0e6ec',
+  'floor-b1': '#d2d8de',
+  'floor-ground': '#e1e6ea',
+  'floor-entresol': '#edf1f5',
+  'floor-01': '#e1e6ea',
+  'floor-02': '#e1e6ea',
+  'floor-03': '#e1e6ea',
+  'floor-04': '#e1e6ea',
+  'floor-05': '#e1e6ea',
+  'floor-06': '#e1e6ea',
+  'floor-07': '#dfe6ec',
+  'floor-08': '#dfe6ec',
+  'floor-09': '#dfe6ec',
+};
+
+/** Whether a point sits on solid floor on `floorId` — inside an area outline and clear of its voids. */
 const standsOn = (p: ProjectDocument, floorId: string, pt: Point) =>
   p.objects.some(
     o =>
@@ -358,111 +114,83 @@ const standsOn = (p: ProjectDocument, floorId: string, pt: Point) =>
       isArea(o.kind) &&
       o.rings?.length &&
       pointInRing(pt, o.rings[0]) &&
-      !o.rings.slice(1).some(hole => pointInRing(pt, hole)),
+      !o.rings.slice(1).some(h => pointInRing(pt, h)),
   );
-/** Every shaft reaching this level, as its footprint plus a metre of landing margin. The office
- *  fit-out keeps these clear: a partition drawn across an escalator well is a wall standing in a
- *  hole in the floor, and the door in it opens onto the flight. */
+
+/** The places a vertical shaft needs a floor under it: both comb plates of an escalator, centre otherwise. */
+function landings(o: SiteObject): Point[] {
+  if (o.stairModel !== 'escalator') return [o.position];
+  const rad = (o.rotation * Math.PI) / 180;
+  const [ux, uy] = [Math.sin(rad), -Math.cos(rad)];
+  const reach = o.depth / 2 - Math.min(1, o.depth / 4) / 2;
+  return [1, -1].map(s => [o.position[0] + ux * reach * s, o.position[1] + uy * reach * s] as Point);
+}
+
+/** Footprint around every vertical shaft on a storey so interior fit-out partitions stay clear of wells. */
 const shaftClearances = (p: ProjectDocument, floorId: string): Ring[] =>
   p.objects
     .filter(o => isVertical(o.kind) && o.servedFloorIds?.includes(floorId))
     .map(o => rectangle(o.position, o.width + 2, o.depth + 2, o.rotation));
 
-function createCampus(): ProjectDocument {
-  const p = newProject('Stockmann Helsinki');
+export function createDemo(): ProjectDocument {
+  const p = createCampus();
+  // Describe the building as well as draw it: vertical cores become zones, doors become portals, so
+  // the structure panel and the router have something real to work with.
+  attachOntology(p);
+  return p;
+}
 
-  p.id = STOCKMANN_ID;
-  p.referenceNote =
-    'Illustrative department-store layouts, not surveyed Stockmann interiors. Each level has a distinct programme, reserved circulation, lift lobbies and clear stair/escalator approaches within the sample footprint.';
-  p.buildings[0].exteriorPreset = 'darkBrick';
-  // The real store is crowned by a steep mansard in dark sheet metal, set back above the cornice with
-  // the top storey's arcade beneath it. Each façade edge becomes one roof plane leaning inward from
-  // the eave to the flat deck, and a final section closes the deck itself.
-  {
-    const EAVE = 45, // top of floor-09 (40.8 + 4.2)
-      PEAK = 50.2,
-      SETBACK = 5.4;
-    const c = centroid(STK);
-    const span = Math.max(...STK.map(pt => Math.hypot(pt[0] - c[0], pt[1] - c[1])));
-    const deck = STK.map(
-      pt => [c[0] + (pt[0] - c[0]) * (1 - SETBACK / span), c[1] + (pt[1] - c[1]) * (1 - SETBACK / span)] as Point,
+/**
+ * Compile Stockmann Helsinki directly from `STOCKMANN_DSL` (14 storeys, granite/brick/sandstone
+ * exterior facades, unbroken window bay arrays, street entrances, structural cores, travertine
+ * Valopiha colonnade, opposing escalators, spiral stairs, lift shafts, complete multi-material
+ * roofscape, cantilevered bronze corner awning + Stockmann Clock, boulevard lanterns & POIs),
+ * then layer the department-store fit-out, 3-level underground garage, bronze Valopiha guardrails,
+ * and walkable navigation graph on top of the compiled model.
+ */
+function createCampus(): ProjectDocument {
+  const compiled = compileDsl(STOCKMANN_DSL, {
+    projectId: STOCKMANN_ID,
+    buildingId: k => k.replace(/_/g, '-'),
+    floorId: k => k.replace(/_/g, '-'),
+  });
+  if (!compiled.ok) {
+    throw new Error(
+      `Stockmann DSL failed to compile:\n${compiled.diagnostics.map(d => `L${d.line}:${d.column} [${d.code}] ${d.message}`).join('\n')}`,
     );
-    const sections = STK.map((a, i) => {
-      const b = STK[(i + 1) % STK.length],
-        da = deck[i],
-        db = deck[(i + 1) % deck.length];
-      return { footprint: closeRing([a, b, db, da]), ridge: [da, db] as [Point, Point], eave: EAVE, peak: PEAK };
-    });
-    // The deck: eave === peak, so every plane of this section lies flat at the top of the mansard.
-    sections.push({ footprint: closeRing(deck), ridge: [deck[0], deck[1]] as [Point, Point], eave: PEAK, peak: PEAK });
-    p.buildings[0].roof = { floorId: 'floor-09', color: '#3c4046', sections };
   }
-  // Origin is the real footprint centroid as WGS84 lng/lat with the building's own bearing, so the
-  // model lands precisely on Stockmann's parcel at Aleksanterinkatu, Helsinki.
-  p.origin = geoOrigin([24.9421808, 60.1683719], 123.045);
-  p.description = 'Stockmann department store · Helsinki';
-  p.floors = STK_FLOORS.map(([id, name, elevation, height]) => ({
-    id,
-    buildingId: 'building-main',
-    name,
-    elevation,
-    height,
-  }));
-  // Entresol: the department store's historic intermediate gallery ringing the atrium between the
-  // ground hall and Womenswear — a mezzanine level shown in context of the floors around it.
-  // A partial gallery inside the 7.2 m hall, leaving generous headroom on both levels.
-  p.floors.splice(2, 0, {
-    id: 'floor-entresol',
-    buildingId: 'building-main',
-    name: 'Accessories & café · 1A',
-    elevation: 3.6,
-    height: 3.6,
-    mezzanine: true,
-  });
-  // The same 3.6 + 3.6 m split in Herkku, below the electronics floor.
-  p.floors.push({
-    id: 'floor-b1a',
-    buildingId: 'building-main',
-    name: 'Pharmacy & wellness · -1A',
-    elevation: -7.8,
-    height: 3.6,
-    mezzanine: true,
-  });
-  // Level codes follow the store's real signage: three below-ground levels and 1A over the hall.
-  const CODES: Record<string, string> = {
-    'floor-basement': '-2A',
-    'floor-b1a': '-1A',
-    'floor-b1': '-1',
-    'floor-ground': '1',
-    'floor-entresol': '1A',
-    'floor-01': '2',
-    'floor-02': '3',
-    'floor-03': '4',
-    'floor-04': '5',
-    'floor-05': '6',
-    'floor-06': '7',
-    'floor-07': '8',
-    'floor-08': '9',
-    'floor-09': '10',
-  };
-  for (const f of p.floors) f.code = CODES[f.id];
-  const ENT: Point[] = [
-    [-16, -16],
-    [24, -16],
-    [24, 24],
-    [-16, 24],
-  ];
-  const gallery = poly(p, 'zone', 'Entresol gallery', ENT, 'floor-entresol', '#edf1f5');
-  gallery.rings!.push(closeRing(ATRIUM.map(pt => [...pt] as Point)));
-  // The spiral stairs themselves are built once, with the rest of the vertical cores, on the lowest
-  // level they serve. There used to be a second pair here — same name, same place, no stair model,
-  // three levels — and the two disagreed about everything: the renderer drew the drum from the
-  // basement while routing threaded the copy, so a route rode a stair nobody could see.
-  // -1A: the pharmacy mezzanine ring with its real tunnel link toward the Academic Bookstore.
-  const b1aGallery = poly(p, 'zone', 'Wellness gallery', ENT, 'floor-b1a', '#e0e6ec');
-  b1aGallery.rings!.push(closeRing(ATRIUM.map(pt => [...pt] as Point)));
-  stockmannMezzanine(p, 'floor-entresol', closeRing(ENT), closeRing(ATRIUM));
-  stockmannMezzanine(p, 'floor-b1a', closeRing(ENT), closeRing(ATRIUM));
+  const p = structuredClone(compiled.project);
+  p.referenceNote =
+    'Compiled from declarative Stockmann Helsinki DSL (Frosterus 1930 + Argos 1897 exterior, cores, shafts, roofscape & corner clock awning) with open-plan department fit-out, underground garage and navigation.';
+  p.dsl = { source: STOCKMANN_DSL, authoring: 'hybrid' };
+
+  // Canonical barrier labels & live escalator feeds on the DSL-compiled shell.
+  for (const b of p.barriers) {
+    if (b.kind !== 'wall') continue;
+    if (/core/i.test(b.name)) {
+      b.name = 'Partition';
+    } else if (/aleksi|keskus|mansku|argos/i.test(b.name)) {
+      b.name = 'Facade wall';
+    }
+  }
+  for (const o of p.objects) {
+    if (o.stairModel === 'escalator' || (o.kind === 'door' && /entrance/i.test(o.name))) {
+      o.feedId = `feed-${o.id}`;
+    }
+  }
+
+  // Convert each DSL floor's base slab room into a structural `zone` floor plate so `stockmannFitout`
+  // and `stockmannMezzanine` subdivide the level cleanly into departments, corridors & salons.
+  for (const o of p.objects) {
+    if (o.kind !== 'room' || !o.floorId) continue;
+    if (/:plate$|_gallery$/i.test(o.id)) {
+      o.kind = 'zone';
+      o.geometry = undefined;
+      o.color = PLATE_COLORS[o.floorId] ?? '#e1e6ea';
+    }
+  }
+
+  // Subterranean connections & service dock on the basement levels.
   const tunnel = (s: Point, len: number, w: number): Point[] => {
     const d: Point = [-0.571, 0.821],
       q: Point = [0.821, 0.571];
@@ -474,17 +202,16 @@ function createCampus(): ProjectDocument {
     ];
   };
   poly(p, 'zone', 'Tunnel to Academic Bookstore', tunnel([8, 16], 48, 2.6), 'floor-b1a', '#56585e');
-  // -1: underground service road entering under Keskuskatu, ending at the loading dock.
   poly(p, 'zone', 'Service tunnel · Keskuskatu', tunnel([-6, 26], 58, 4), 'floor-b1', '#54565c');
   poly(
     p,
     'room',
     'Loading dock',
     [
-      [-16, 18],
-      [2, 18],
-      [2, 30],
-      [-16, 30],
+      [-14, 16],
+      [2, 16],
+      [2, 26],
+      [-14, 26],
     ],
     'floor-b1',
     '#d5dae0',
@@ -497,129 +224,92 @@ function createCampus(): ProjectDocument {
   );
   ramp.symbol = 'service';
   p.objects.push(ramp);
-  // The site "paper" follows the real building footprint (a downtown block has no separate yard),
-  // so the clipped architecture plan and dark-mode veil hug the building instead of a stray rectangle.
-  // The parcel has to be bigger than the building standing on it. Drawn tight to the footprint it
-  // left no ground outside the doors at all, so an entrance had nothing to open onto — by the plan's
-  // own account the street did not exist. A real boundary takes in the pavement out to the kerb.
-  poly(p, 'parcel', 'Property boundary', outset(STK, 7), null, '#f3f4f0');
+
+  // Site paving parcel out to the street kerbs + building footprint polygon.
+  const parcel = poly(p, 'parcel', 'Property boundary', outset(STK, 7), null, '#b9b6ae');
+  parcel.material = 'paving';
   poly(p, 'building', 'Stockmann', STK, null, '#dadee4');
-  const all = p.floors.map(f => f.id);
-  for (const [f, dept, elevation, height, color, office] of STK_FLOORS) {
-    const level = f === 'floor-basement' ? -2 : f === 'floor-b1' ? -1 : f === 'floor-ground' ? 0 : Number(f.slice(-2));
-    // Zone plate carries the atrium hole so the void shows through the selling floors in the stacked
-    // view. Only the floors ABOVE the hall, though, because a void has a floor: the light well opens
-    // down onto the ground hall the way Stockmann's own does, and the storeys under it are solid.
-    // Punched through those too, the atrium was a shaft with nothing at the end of it — from a
-    // gallery you looked past the food market, past the building, and onto the parcel polygon, and
-    // that flat grey read as a hole in the model rather than as a hole in the building.
-    const voids = elevation > 0 ? [ATRIUM] : [];
-    plate(p, 'zone', f, dept, voids, color);
-    const from = p.barriers.length;
-    outlineWalls(p, f, STK);
-    p.barriers.slice(from).forEach(b => {
-      b.material = 'brick';
-      b.color = '#9b705b';
-      b.thickness = 0.6;
-      // Up to the underside of the slab over it, so the facade is continuous however tall the storey
-      // is — a fixed 4.02 left daylight showing through a band round the whole 5.6 m hall.
-      b.height = height - 0.18;
-    });
-    // Enclosed service cores (walls + lift + stair + WC) on every floor.
-    core(
-      p,
-      f,
-      CORE_E,
-      [
-        ['Lift A', [23, 0]],
-        ['Lift B', [23, 4]],
-        ['Lift C', [28, 8]],
-      ],
-      ['Stair East', [24, 13]],
-      [28, 2],
-      all,
-      // The office lobby spans y=6.5–9.5. Its partition meets the core at the old midpoint;
-      // centre the entrance in the lobby instead of putting a T-junction through the door.
-      office ? [31, 8] : undefined,
-    );
-    core(p, f, CORE_W, [['Lift D', [-33, -11]]], ['Stair West', [-30, -4]], [-34, -4], all);
-    pillars(p, f, height);
-    // Central escalator spine and spiral stairs beside the atrium.
-    if (f === all[0]) {
-      // An escalator climbs at 30°, so the run follows from the rise — and one bank is one machine,
-      // built to the tallest climb it makes, which here is the ground hall. The old reading took the
-      // difference between the first two entries of the floor LIST, which is an authoring order and
-      // not a stack: it answered 4.6 m for a bank whose steepest storey is 5.6, and then the comb
-      // plates came out of that run as well, so the spine climbed at 35° where it was sized for 30.
-      const stack = p.floors.filter(x => !x.mezzanine).sort((a, b) => a.elevation - b.elevation);
-      const storey = Math.max(...stack.slice(1).map((x, i) => x.elevation - stack[i].elevation));
-      for (const [name, x, y, r, travel] of STK_ESCALATORS) {
-        const s = createObject('stairs', [x, y], f, name);
-        s.rotation = r;
-        s.stairModel = 'escalator';
-        s.wellGroup = `escalator-pair-${y}`;
-        s.travel = travel;
-        // Bound to a feed, so the sample host can start and stop it the way it commands a lift.
-        s.feedId = `feed-${s.id}`;
-        s.depth = Math.max(s.depth, runFor(storey, PITCH.escalator) + 2 * COMB);
-        s.servedFloorIds = all;
-        p.objects.push(s);
-      }
-      for (const [i, pt] of STK_SPIRALS.entries()) {
-        const s = createObject('stairs', pt, f, `Spiral stair ${i + 1}`);
-        s.width = STK_SPIRAL_SIZE;
-        s.depth = STK_SPIRAL_SIZE;
-        s.stairModel = 'spiral';
-        s.servedFloorIds = all;
-        p.objects.push(s);
-      }
-    }
-    stockmannFitout(p, f, closeRing(STK), voids.map(closeRing), shaftClearances(p, f));
-    if (level === 0) {
-      attached(p, 'door', 'Aleksanterinkatu entrance', [3, -49], f, 2.6);
-      attached(p, 'door', 'Corner entrance', [12, -51], f, 2.4);
-      attached(p, 'door', 'Keskuskatu entrance', [-33, -21], f, 2.2);
-    }
-    // Office outlines contribute T-junctions along the facade. Split those walls before placing
-    // windows so the glazing stays between junctions, as it does when using the editor tools.
-    normalizeBoundaries(p, f);
-    if (level >= 0) windowsAlong(p, f, STK, 'Stockmann glazing', { width: 1.25, height: 2.95, bay: 2.9 });
-  }
-  // Selling floors use shopping-hall tiles; the café gallery has a warm oak finish.
-  for (const o of p.objects) {
-    if (
-      o.floorId !== null &&
-      !['floor-07', 'floor-08', 'floor-09'].includes(o.floorId) &&
-      ['room', 'zone'].includes(o.kind)
-    ) {
-      o.material = o.floorId === 'floor-entresol' ? 'oak' : 'terrazzo';
-      o.color = o.floorId === 'floor-entresol' ? '#cdb28b' : '#e6dfcf';
-    }
-  }
-  // Which levels each shaft actually reaches. The cores above were handed the whole floor list, which
-  // is true of every plate level and false of the two mezzanines: those are galleries ringing the
-  // atrium, not floors. Lift C, Lift D, Stair East and Stair West stand outside the ring and the
-  // escalators' comb plates land past its edge, so a landing door there would open onto the hall
-  // below. Trimmed once, here, where every plate exists to be asked.
+
+  // Trim every vertical shaft's servedFloorIds to levels where all its landings stand on solid floor.
   for (const o of p.objects) {
     if (!isVertical(o.kind) || !o.servedFloorIds) continue;
     const feet = landings(o);
     o.servedFloorIds = o.servedFloorIds.filter(id => feet.every(pt => standsOn(p, id, pt)));
   }
-  for (const [name, position, symbol] of [
-    ['Main entrance', [21.3, -63], 'personnel'],
-    ['Goods delivery', [50, 48], 'service'],
-    ['Metro concourse', [-40, -30], 'driveway'],
-  ] as [string, Point, 'personnel' | 'service' | 'driveway'][]) {
-    const poi = createObject('poi', position, null, name);
-    poi.symbol = symbol;
-    p.objects.push(poi);
+
+  // Interior department-store fit-out across all 12 main levels + 2 atrium mezzanines.
+  stockmannMezzanine(p, 'floor-entresol', closeRing(ENT), closeRing(ATRIUM));
+  stockmannMezzanine(p, 'floor-b1a', closeRing(ENT), closeRing(ATRIUM));
+  for (const fl of p.floors) {
+    if (fl.mezzanine) continue;
+    // Temporarily lift DSL-compiled exterior windows while interior partitions split T-junctions,
+    // then re-bind each DSL window onto its normalized exterior facade sub-segment.
+    const dslWindows = p.objects.filter(o => o.floorId === fl.id && o.kind === 'window');
+    if (dslWindows.length) p.objects = p.objects.filter(o => !(o.floorId === fl.id && o.kind === 'window'));
+    const voids = fl.elevation > 0 ? [ATRIUM] : [];
+    stockmannFitout(p, fl.id, closeRing(STK), voids.map(closeRing), shaftClearances(p, fl.id));
+    normalizeBoundaries(p, fl.id);
+    if (dslWindows.length) {
+      const facadeWalls = p.barriers.filter(b => b.floorId === fl.id && b.kind === 'wall' && b.name === 'Facade wall');
+      for (const win of dslWindows) {
+        let best: { b: (typeof facadeWalls)[number]; off: number; len: number; dist: number; pt: Point } | null = null;
+        for (const b of facadeWalls) {
+          const [ba, bb] = barrierEnds(p, b);
+          const proj = segmentProjection(win.position, ba, bb);
+          if (proj.distance > 0.15 || proj.t < 0 || proj.t > 1) continue;
+          if (!best || proj.distance < best.dist)
+            best = { b, off: proj.t * proj.length, len: proj.length, dist: proj.distance, pt: proj.point };
+        }
+        if (!best) continue;
+        const margin = win.width / 2 + 0.12;
+        if (best.len < margin * 2) continue;
+        const off = Math.max(margin, Math.min(best.len - margin, best.off));
+        if (
+          p.objects.some(
+            o => o.barrierId === best!.b.id && Math.abs((o.offset ?? 0) - off) < (o.width + win.width) / 2 + 0.18,
+          )
+        )
+          continue;
+        const [ba, bb] = barrierEnds(p, best.b);
+        const t = off / best.len;
+        win.barrierId = best.b.id;
+        win.offset = off;
+        win.position = [ba[0] + (bb[0] - ba[0]) * t, ba[1] + (bb[1] - ba[1]) * t];
+        p.objects.push(win);
+      }
+    }
   }
-  // Three parking decks below the food market, their inter-deck ramps and the driveways that surface
-  // at Mannerheimintie and Kaivokatu. Added last so it sees the finished above-ground floor list.
-  // Open on the offices: the store's own floors are the point of the demo, and landing on the street
-  // level buried a 17-storey building under its own ground floor.
-  p.initialFloorId = 'floor-08';
+
+  // Authentic material finishes: shopping-hall terrazzo on retail/basement levels, warm oak on the
+  // Café Entresol gallery, and curated terrazzo/oak/wool-carpet zones on the upper restaurant & studio floors.
+  for (const o of p.objects) {
+    if (o.floorId === null || !['room', 'zone'].includes(o.kind)) continue;
+    if (['floor-07', 'floor-08', 'floor-09'].includes(o.floorId)) {
+      if (o.kind === 'zone') {
+        o.material = 'terrazzo';
+        o.color = '#e3ded4';
+      } else if (
+        o.category === 'circulation' ||
+        /corridor|lobby|promenade|passage|approach|concourse|aisle/i.test(o.name)
+      ) {
+        o.material = 'terrazzo';
+        o.color = '#e5e0d7';
+      } else if (
+        /lounge|meeting|training|interview|board|commons|breakout|executive|dining|café|bistro|bar/i.test(o.name)
+      ) {
+        o.material = 'oak';
+        o.color = '#c9ad85';
+      } else {
+        o.material = 'carpet';
+        o.color = '#c9cdd0';
+      }
+    } else {
+      o.material = o.floorId === 'floor-entresol' ? 'oak' : 'terrazzo';
+      o.color = o.floorId === 'floor-entresol' ? '#cdb28b' : '#e6dfcf';
+    }
+  }
+
+  // Three underground parking decks (P1-P3), Valopiha bronze-and-glass balustrades, and full navigation.
   stockmannGarage(p);
   stockmannGuardrails(p, ENT, ATRIUM);
   campusNav(p);
@@ -629,17 +319,13 @@ function createCampus(): ProjectDocument {
 
 // Vertical rides and exterior connections are explicit; indoor walking comes from the fit-out.
 function campusNav(p: ProjectDocument) {
-  // One vertical chain per shaft, elected the way the renderer elects one: `primaryShafts` picks the
-  // lowest twin of each, so the object routing rides is the object the model draws. Threading by name
-  // instead picked whichever copy happened to be first in the list — which chained one of the two
-  // escalator banks and, while a second pair of spiral stairs existed, a twin that served three
-  // levels where the stair on the plan serves fourteen.
   const primary = primaryShafts(p);
   for (const o of p.objects) if (isVertical(o.kind) && primary.has(o.id)) chainVertical(p, o);
   const outs: Point[] = [];
   for (const [dname, outPt] of [
-    ['Aleksanterinkatu entrance', [3, -53]],
-    ['Corner entrance', [13, -55]],
+    ['Stockmann Clock entrance', [-22.5, -41.5]],
+    ['Aleksanterinkatu entrance', [7, -55]],
+    ['Mannerheimintie entrance', [39, -17.5]],
     ['Keskuskatu entrance', [-37, -24]],
   ] as [string, Point][]) {
     const door = p.objects.find(o => o.kind === 'door' && o.name === dname && o.floorId === 'floor-ground');
@@ -655,9 +341,6 @@ function campusNav(p: ProjectDocument) {
     addNavNode(p, null, main.position, main.id);
     navPath(p, null, [...outs, main.position]);
   }
-  // The garage mouths surface a hundred metres out under the surrounding streets. They are part of
-  // the site's network too — a route to a parked car begins at the kerb, not at a shop door — so
-  // each one is walked back to the nearest entrance forecourt along the street it comes out on.
   for (const gate of p.objects)
     if (gate.floorId === null && gate.kind === 'gate' && gate.symbol === 'driveway' && outs.length) {
       const near = outs.reduce((best, pt) => (distance(pt, gate.position) < distance(best, gate.position) ? pt : best));

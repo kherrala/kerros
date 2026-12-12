@@ -41,6 +41,9 @@ export type MaterialKind =
   | 'stone'
   | 'plaster'
   | 'timber'
+  | 'concrete'
+  | 'glass'
+  | 'metal'
   | 'oak'
   | 'tile'
   | 'terrazzo'
@@ -64,12 +67,41 @@ export type ModelKind =
   | 'car'
   | 'chimney'
   | 'vent'
-  | 'post';
+  | 'post'
+  | 'column'
+  | 'canopy'
+  | 'sign'
+  | 'clock'
+  | 'vitrine';
+export const ROOF_SHAPES = ['pitched', 'skillion', 'dome', 'onion'] as const;
+export type RoofShape = (typeof ROOF_SHAPES)[number];
+export const ROOF_MATERIALS = ['roof', 'glass', 'brick', 'stone', 'copper', 'zinc', 'tile', 'slate', 'metal'] as const;
+export type RoofMaterial = (typeof ROOF_MATERIALS)[number];
 export interface RoofSection {
   footprint: Ring;
   ridge: [Point, Point];
   eave: number;
   peak: number;
+  /** Optional roof form (`'pitched'` default ridge/apex/flat deck, `'skillion'` single shed slope, `'dome'` hemispherical, `'onion'` bulbous spire). */
+  shape?: RoofShape;
+  /** Optional per-section colour override (defaults to `BuildingRoof.color`). */
+  color?: string;
+  /** Optional per-section surface material (maps directly to OSM `roof:material=*`). */
+  material?: RoofMaterial;
+}
+/** An architectural massing sub-volume (OSM `building:part` — tower, penthouse, wing, cantilever, podium)
+ *  rendered in 3D exterior/stacked views without cluttering the interior floor list. */
+export interface BuildingPart {
+  id: string;
+  name: string;
+  footprint: Ring;
+  /** Base elevation in metres above site datum (OSM `min_height`, default 0). */
+  base: number;
+  /** Vertical height in metres of this massing volume (top = `base + height`). */
+  height: number;
+  material?: MaterialKind;
+  color?: string;
+  metadata?: Record<string, unknown>;
 }
 export interface BuildingRoof {
   floorId: string;
@@ -126,11 +158,15 @@ export interface Building {
   id: string;
   name: string;
   roof?: BuildingRoof;
+  /** Optional 3D architectural massing sub-volumes (OSM `building:part`: towers, wings, setbacks, cantilevers). */
+  parts?: BuildingPart[];
   /** Provenance id of the basemap footprint a building was adopted from — the value of the host's
    * configured footprints.idField (a string or number, depending on the tile source); absent for
    * hand-drawn buildings. */
   sourceId?: string | number;
   exteriorPreset?: ExteriorPreset;
+  /** Structured architectural or OpenStreetMap provenance metadata (e.g. `osm`, `address`, `year`, `architect`). */
+  metadata?: Record<string, unknown>;
 }
 export interface Junction {
   id: string;
@@ -206,7 +242,7 @@ export interface SiteObject {
   /** Door hinge at the wall start (left, default) or end (right). */
   doorHinge?: 'left' | 'right';
   /** Door mechanism. Omitted means a conventional single hinged leaf. */
-  doorType?: 'hinged' | 'sliding' | 'double';
+  doorType?: 'hinged' | 'sliding' | 'double' | 'storefront' | 'revolving' | 'arch' | 'vestibule';
   /** Door opens to the left (+1, default) or right (-1) of the directed wall. */
   doorSwing?: 1 | -1;
   feedId?: string;
@@ -375,6 +411,10 @@ export interface ProjectViewDefaults {
   excavation?: boolean;
   coverage?: boolean;
   lighting?: 'auto' | 'day' | 'evening';
+  /** Optional default 3D camera compass bearing in degrees (clockwise from north). */
+  bearing?: number;
+  /** Optional default 3D camera pitch in degrees (0 = top-down, 55 = architectural 3/4 view). */
+  pitch?: number;
 }
 export interface ProjectDocument {
   schemaVersion: 1;

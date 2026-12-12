@@ -62,7 +62,7 @@ test('architectural materials render through daylight, dusk, and cutaway views',
   await page.getByRole('button', { name: 'Close map settings' }).click();
   await settled();
   await page.screenshot({ path: testInfo.outputPath('evening.png') });
-  await floor('Offices · management');
+  await floor('Heritage offices & design studio');
   await settled();
   await page.screenshot({ path: testInfo.outputPath('cutaway.png') });
   expect(errors).toEqual([]);

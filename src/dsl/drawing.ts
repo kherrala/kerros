@@ -462,18 +462,41 @@ function renderFloorGroup(
             `<line x1="${X(pStart[0] + nx * halfT * 0.4)}" y1="${Y(pStart[1] + ny * halfT * 0.4)}" x2="${X(mid[0] + nx * halfT * 0.4)}" y2="${Y(mid[1] + ny * halfT * 0.4)}" stroke="#262b30" stroke-width="2"/>`,
             `<line x1="${X(mid[0] - nx * halfT * 0.4)}" y1="${Y(mid[1] - ny * halfT * 0.4)}" x2="${X(pEnd[0] - nx * halfT * 0.4)}" y2="${Y(pEnd[1] - ny * halfT * 0.4)}" stroke="#262b30" stroke-width="2"/>`,
           );
-        } else if (o.doorType === 'double') {
-          const leaf = o.width / 2;
+        } else if (o.doorType === 'revolving') {
+          const mid: Point = [(pStart[0] + pEnd[0]) / 2, (pStart[1] + pEnd[1]) / 2];
+          const rM = Math.max(0.85, Math.min(o.width * 0.45, 1.45));
+          const r = L(rM);
+          openingDrawings.push(
+            `<circle cx="${X(mid[0])}" cy="${Y(mid[1])}" r="${r}" fill="none" stroke="#262b30" stroke-width="1.4"/>`,
+            `<line x1="${X(mid[0] - ux * rM)}" y1="${Y(mid[1] - uy * rM)}" x2="${X(mid[0] + ux * rM)}" y2="${Y(mid[1] + uy * rM)}" stroke="#262b30" stroke-width="1.1"/>`,
+            `<line x1="${X(mid[0] - nx * rM)}" y1="${Y(mid[1] - ny * rM)}" x2="${X(mid[0] + nx * rM)}" y2="${Y(mid[1] + ny * rM)}" stroke="#262b30" stroke-width="1.1"/>`,
+          );
+        } else if (o.doorType === 'arch') {
+          openingDrawings.push(
+            `<line x1="${X(j1a[0])}" y1="${Y(j1a[1])}" x2="${X(j2a[0])}" y2="${Y(j2a[1])}" stroke="#6f7782" stroke-width="0.9" stroke-dasharray="3 2"/>`,
+            `<line x1="${X(j1b[0])}" y1="${Y(j1b[1])}" x2="${X(j2b[0])}" y2="${Y(j2b[1])}" stroke="#6f7782" stroke-width="0.9" stroke-dasharray="3 2"/>`,
+          );
+        } else if (o.doorType === 'vestibule') {
+          const depth = Math.max(1.2, Math.min(2.2, o.width * 0.28));
+          const r1: Point = [pStart[0] - nx * swingSign * depth, pStart[1] - ny * swingSign * depth];
+          const r2: Point = [pEnd[0] - nx * swingSign * depth, pEnd[1] - ny * swingSign * depth];
+          openingDrawings.push(
+            `<polyline points="${X(pStart[0])},${Y(pStart[1])} ${X(r1[0])},${Y(r1[1])} ${X(r2[0])},${Y(r2[1])} ${X(pEnd[0])},${Y(pEnd[1])}" fill="none" stroke="#262b30" stroke-width="1.4"/>`,
+          );
+        } else if (o.doorType === 'double' || o.doorType === 'storefront') {
+          const leaf = o.doorType === 'storefront' ? Math.min(o.width / 2, 1.35) : o.width / 2;
           const r = L(leaf);
           const mid: Point = [(pStart[0] + pEnd[0]) / 2, (pStart[1] + pEnd[1]) / 2];
-          const tip1: Point = [pStart[0] + nx * swingSign * leaf, pStart[1] + ny * swingSign * leaf];
-          const tip2: Point = [pEnd[0] + nx * swingSign * leaf, pEnd[1] + ny * swingSign * leaf];
+          const h1: Point = [mid[0] - ux * leaf, mid[1] - uy * leaf];
+          const h2: Point = [mid[0] + ux * leaf, mid[1] + uy * leaf];
+          const tip1: Point = [h1[0] + nx * swingSign * leaf, h1[1] + ny * swingSign * leaf];
+          const tip2: Point = [h2[0] + nx * swingSign * leaf, h2[1] + ny * swingSign * leaf];
           const sweep1 = swingSign === 1 ? 0 : 1;
           const sweep2 = swingSign === 1 ? 1 : 0;
           openingDrawings.push(
-            `<line x1="${X(pStart[0])}" y1="${Y(pStart[1])}" x2="${X(tip1[0])}" y2="${Y(tip1[1])}" stroke="#262b30" stroke-width="1.5"/>`,
+            `<line x1="${X(h1[0])}" y1="${Y(h1[1])}" x2="${X(tip1[0])}" y2="${Y(tip1[1])}" stroke="#262b30" stroke-width="1.5"/>`,
             `<path d="M ${X(mid[0])} ${Y(mid[1])} A ${r} ${r} 0 0 ${sweep1} ${X(tip1[0])} ${Y(tip1[1])}" fill="none" stroke="#6f7782" stroke-width="0.9" stroke-dasharray="3 2"/>`,
-            `<line x1="${X(pEnd[0])}" y1="${Y(pEnd[1])}" x2="${X(tip2[0])}" y2="${Y(tip2[1])}" stroke="#262b30" stroke-width="1.5"/>`,
+            `<line x1="${X(h2[0])}" y1="${Y(h2[1])}" x2="${X(tip2[0])}" y2="${Y(tip2[1])}" stroke="#262b30" stroke-width="1.5"/>`,
             `<path d="M ${X(mid[0])} ${Y(mid[1])} A ${r} ${r} 0 0 ${sweep2} ${X(tip2[0])} ${Y(tip2[1])}" fill="none" stroke="#6f7782" stroke-width="0.9" stroke-dasharray="3 2"/>`,
           );
         } else {
@@ -841,7 +864,8 @@ export function exportArchitecturalDxf(project: ProjectDocument, options: Archit
       } else {
         const swingSign = o.doorSwing ?? 1;
         const hingeRight = o.doorHinge === 'right';
-        const leaf = o.doorType === 'double' ? o.width / 2 : o.width;
+        const leaf =
+          o.doorType === 'storefront' ? Math.min(o.width / 2, 1.35) : o.doorType === 'double' ? o.width / 2 : o.width;
         const emitSwing = (hinge: Point, latch: Point) => {
           const tip: Point = [hinge[0] + nx * swingSign * leaf, hinge[1] + ny * swingSign * leaf];
           out += dxfLine('A-DOOR', hinge[0], hinge[1], tip[0], tip[1]);
@@ -851,10 +875,18 @@ export function exportArchitecturalDxf(project: ProjectDocument, options: Archit
           if (diff <= 180) out += dxfArc('A-DOOR', hinge[0], hinge[1], leaf, a1, a2);
           else out += dxfArc('A-DOOR', hinge[0], hinge[1], leaf, a2, a1);
         };
-        if (o.doorType === 'double') {
+        if (o.doorType === 'revolving') {
           const mid: Point = [(pStart[0] + pEnd[0]) / 2, (pStart[1] + pEnd[1]) / 2];
-          emitSwing(pStart, mid);
-          emitSwing(pEnd, mid);
+          const rM = Math.max(0.85, Math.min(o.width * 0.45, 1.45));
+          out += dxfArc('A-DOOR', mid[0], mid[1], rM, 0, 359.9);
+          out += dxfLine('A-DOOR', mid[0] - ux * rM, mid[1] - uy * rM, mid[0] + ux * rM, mid[1] + uy * rM);
+          out += dxfLine('A-DOOR', mid[0] - nx * rM, mid[1] - ny * rM, mid[0] + nx * rM, mid[1] + ny * rM);
+        } else if (o.doorType === 'arch' || o.doorType === 'vestibule') {
+          out += dxfLine('A-DOOR', pStart[0], pStart[1], pEnd[0], pEnd[1]);
+        } else if (o.doorType === 'double' || o.doorType === 'storefront') {
+          const mid: Point = [(pStart[0] + pEnd[0]) / 2, (pStart[1] + pEnd[1]) / 2];
+          emitSwing([mid[0] - ux * leaf, mid[1] - uy * leaf], mid);
+          emitSwing([mid[0] + ux * leaf, mid[1] + uy * leaf], mid);
         } else {
           emitSwing(hingeRight ? pEnd : pStart, hingeRight ? pStart : pEnd);
         }

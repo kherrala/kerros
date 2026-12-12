@@ -20,7 +20,6 @@ import type {
   VisibilitySpecification,
 } from 'maplibre-gl';
 import { Compass, LocateFixed, Minus, Mountain, PersonStanding, Plus, RotateCcw, RotateCw } from 'lucide-react';
-import polygonClipping from 'polygon-clipping';
 import {
   isSpace,
   type AssetRepository,
@@ -42,7 +41,6 @@ import {
   objectPosition,
   openRing,
   pointInRing,
-  ringArea,
   rotate,
   toLngLat,
   toLocal,
@@ -61,7 +59,7 @@ import type { JourneyPlayer } from './journey';
 import type { WalkJourney, WalkJourneyHost } from './walkJourney';
 import type { Route } from '../model/navigation';
 import { LIFT, SLAB } from './levels';
-import { floorArrival, floorSupport, walkingWallRings } from './walkSurfaces';
+import { floorArrival, floorSupport, interiorPoint, edgeClearance, walkingWallRings } from './walkSurfaces';
 import type { SceneLayer } from './SceneLayer';
 import { stairSurfaces } from './stairSurfaces';
 import {
@@ -77,7 +75,7 @@ import {
   type WalkPose,
 } from './walk';
 import type { AmbienceEngine } from './ambience';
-import { inSpace, spaceAt, spacePoint } from '../model/spaces';
+import { inSpace, spaceAt } from '../model/spaces';
 import { servedFloors } from '../model/vertical';
 import { floorIndex, undergroundView } from './underground';
 import { loadBasemap } from './loadBasemap';
@@ -139,7 +137,13 @@ export interface MapCanvasProps {
   onRequestFloor?: (floorId: string | null) => void; // journey asks the app to switch floors
   onClick: (point: Point, entityId: string | null) => void;
   onHover: (point: Point, tolerance: number) => void;
-  onAdopt?: (adopted: { rings: Point[][]; sourceId: string | number; storeys: number; name: string }) => void;
+  onAdopt?: (adopted: {
+    rings: Point[][];
+    lngLatRings: [number, number][][];
+    sourceId: string | number;
+    storeys: number;
+    name: string;
+  }) => void;
   // Method syntax keeps a host handler with the pre-'node' union assignable while A-workstreams land.
   onSelect: (id: string) => void;
   onHoverObject?: (id: string | null) => void;
@@ -473,6 +477,7 @@ export function MapCanvas(props: MapCanvasProps) {
   // an extrusion writes depth, swallows the floor plate whole and leaves a building with a hole in
   // it. Once a footprint is known to be ours it stays ours. Cleared with the style.
   const cityIds = useRef(new Set<string | number>());
+  const cityOriginKey = useRef('');
   /** The basemap's own footprint layers, with the filter each carried before we narrowed it. */
   const footprintFilters = useRef(new Map<string, unknown>());
   const refreshCityFilter = () => {
@@ -480,6 +485,12 @@ export function MapCanvas(props: MapCanvasProps) {
       p = latest.current;
     const fp = p.basemap?.vectorSchema?.footprints;
     if (!m || !fp || !m.getLayer('kerros-city-3d')) return;
+    const oKey = `${p.project.origin[0].toFixed(6)},${p.project.origin[1].toFixed(6)}`;
+    if (cityOriginKey.current && cityOriginKey.current !== oKey) {
+      cityIds.current = new Set();
+      cityHidden.current = '';
+    }
+    cityOriginKey.current = oKey;
     // Out of 3D the model is not standing there, so the basemap's building is the only one there is
     // and gets its own filter back. The massing layer's own visibility already follows the toggle,
     // so narrowing it costs nothing — but the flat fill has to be narrowed whatever the toggle says,
@@ -492,8 +503,10 @@ export function MapCanvas(props: MapCanvasProps) {
       return;
     }
     const source = (m.getLayer('kerros-city-3d') as unknown as { source: string }).source;
-    const areaRings = p.project.objects.flatMap(o => (o.rings?.[0] ? [o.rings[0]] : []));
-    const pts = p.project.junctions.map(j => j.position);
+    const areaRings = p.project.objects.flatMap(o =>
+      o.rings?.[0] && (o.floorId !== null || o.kind === 'building') ? [o.rings[0]] : [],
+    );
+    const pts = p.project.junctions.filter(j => j.floorId !== null).map(j => j.position);
     const ids = cityIds.current;
     for (const b of p.project.buildings) if (b.sourceId !== undefined) ids.add(b.sourceId);
     for (const f of m.querySourceFeatures(source, { sourceLayer: fp.sourceLayer })) {
@@ -537,71 +550,21 @@ export function MapCanvas(props: MapCanvasProps) {
       m.setFilter(layer.id, (was ? ['all', was, mine] : mine) as FilterSpecification);
     }
   };
-  // Adopt tool: turn the clicked basemap building footprint (all tile pieces, unioned) into local
-  // rings, carrying its stable source id so the grey massing hides once our own model exists.
+  useEffect(() => {
+    if (ready) refreshCityFilter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.project.origin, props.project.buildings, ready]);
+  // Adopt tool: lazy-loads footprint union & hole-validation helper on click.
   const adoptAt = (point: { x: number; y: number }) => {
     const m = map.current,
       p = latest.current;
     const fp = p.basemap?.vectorSchema?.footprints;
     if (!m || !fp) return;
-    const layers = m
-      .getStyle()
-      .layers.filter(l => 'source-layer' in l && l['source-layer'] === fp.sourceLayer && l.id !== 'kerros-city-3d')
-      .map(l => l.id);
-    const hit = layers.length
-      ? m
-          .queryRenderedFeatures(
-            [
-              [point.x - 3, point.y - 3],
-              [point.x + 3, point.y + 3],
-            ],
-            { layers },
-          )
-          .find(f => f.properties?.[fp.idField] !== undefined)
-      : undefined;
-    if (!hit) {
-      p.onError(stringsRef.current.adoptMiss);
-      return;
-    }
-    const id = hit.properties[fp.idField] as string | number;
-    const polys: Point[][][] = [];
-    for (const f of m.queryRenderedFeatures(undefined, {
-      layers,
-      filter: ['==', ['get', fp.idField], id] as unknown as FilterSpecification,
-    })) {
-      const g = f.geometry;
-      if (g.type === 'Polygon') polys.push(g.coordinates.map(r => r.map(pt => toLocal(pt as Point, p.project.origin))));
-      else if (g.type === 'MultiPolygon')
-        for (const poly of g.coordinates)
-          polys.push(poly.map(r => r.map(pt => toLocal(pt as Point, p.project.origin))));
-    }
-    try {
-      const union = polygonClipping.union(...(polys.map(poly => [poly]) as [Point[][][]]));
-      const best = ([...union] as Point[][][]).sort((a, b) => ringArea(b[0] as Point[]) - ringArea(a[0] as Point[]))[0];
-      // Tile geometry is quantised; drop micro-edges so wall segments stay valid and clean.
-      const tidy = (ring: Point[]) => {
-        const out: Point[] = [];
-        for (const pt of openRing(ring))
-          if (!out.length || Math.hypot(pt[0] - out[out.length - 1][0], pt[1] - out[out.length - 1][1]) > 0.2)
-            out.push(pt);
-        while (
-          out.length > 2 &&
-          Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) < 0.2
-        )
-          out.pop();
-        return out;
-      };
-      const rings = best.map(tidy).filter(r => r.length >= 3);
-      if (!rings.length) throw new Error('degenerate footprint');
-      p.onAdopt?.({
-        rings,
-        sourceId: id,
-        storeys: fp.storeys?.(hit.properties) ?? 1,
-        name: fp.name?.(hit.properties) ?? 'City building',
-      });
-    } catch {
-      p.onError(stringsRef.current.adoptFail);
-    }
+    void import('./adoptFootprint').then(({ resolveAdoptedFootprint }) => {
+      const res = resolveAdoptedFootprint(m, fp, point, p.project.origin, p.threeD);
+      if (res.ok) p.onAdopt?.(res.adopted);
+      else p.onError(res.reason === 'miss' ? stringsRef.current.adoptMiss : stringsRef.current.adoptFail);
+    });
   };
   // Draft/hover geometry is a handful of points; updating it must never rebuild the whole plan.
   const syncDraft = () => {
@@ -1304,8 +1267,12 @@ export function MapCanvas(props: MapCanvasProps) {
         transformRequest: props.basemap?.transformRequest,
         center: cam?.center ?? toLngLat([0, -1], props.project.origin),
         zoom: cam?.zoom ?? 18.5,
-        bearing: cam?.bearing ?? siteBearing(props.project),
-        pitch: cam?.pitch ?? 0,
+        bearing:
+          cam?.bearing ??
+          (props.threeD && props.project.viewDefaults?.bearing !== undefined
+            ? props.project.viewDefaults.bearing
+            : siteBearing(props.project)),
+        pitch: cam?.pitch ?? (props.threeD ? (props.project.viewDefaults?.pitch ?? 35) : 0),
         // The plan camera's ceiling. Walk mode needs more — its eye is 2 m off the floor — and
         // raises it to its own while it has the map, rather than letting the plan scroll in that far.
         maxZoom: MAX_MAP_ZOOM,
@@ -1329,13 +1296,16 @@ export function MapCanvas(props: MapCanvasProps) {
     m.doubleClickZoom.disable();
     let lastPitch = 0;
     m.on('pitch', () => {
+      if (latest.current.walk) return;
       const now = performance.now();
       if (now - lastPitch > 100) {
         lastPitch = now;
         setPitch(m.getPitch());
       }
     });
-    m.on('pitchend', () => setPitch(m.getPitch()));
+    m.on('pitchend', () => {
+      if (!latest.current.walk) setPitch(m.getPitch());
+    });
     // The depth-aim shift depends on both pitch and bearing, so tilting or turning slides the
     // focused floor out from under the crosshair. Note what was there when the gesture starts and
     // put it back when it settles — only the centre. Re-fitting here (which is what this used to do)
@@ -1344,7 +1314,7 @@ export function MapCanvas(props: MapCanvasProps) {
     const markAim = () => noteAim(m);
     const settleAim = () => {
       clearTimeout(aimTimer);
-      aimTimer = setTimeout(() => aimBack(m), 220);
+      if (!latest.current.walk) aimTimer = setTimeout(() => aimBack(m), 220);
     };
     m.on('pitchstart', markAim);
     m.on('rotatestart', markAim);
@@ -1372,17 +1342,23 @@ export function MapCanvas(props: MapCanvasProps) {
     // pass only needs a low rate while moving plus a final pass when the camera settles.
     let lastFrame = 0;
     const bumpFrame = () => setFrame(n => n + 1);
+    // jumpTo emits moveend on every walking step. Reposition existing labels in the
+    // render handler and recompute the marker set at a lower rate, including a final pass
+    // after the last step. A click in Walk never selects geometry, so skip hover picking too.
+    let markerTimer: ReturnType<typeof setTimeout> | undefined;
     m.on('move', () => {
       const now = performance.now();
       if (now - lastFrame > 150) {
         lastFrame = now;
         bumpFrame();
       }
+      if (latest.current.walk) {
+        clearTimeout(markerTimer);
+        markerTimer = setTimeout(bumpFrame, 160);
+      }
     });
-    // Chained journey eases fire moveend once per edge; skip the React pass while playing (the
-    // throttled 'move' handler keeps a low rate) and fire one final bumpFrame when the journey ends.
     const guardedBump = () => {
-      if (!journey.current?.playing) bumpFrame();
+      if (!latest.current.walk && !journey.current?.playing) bumpFrame();
     };
     m.on('moveend', guardedBump);
     m.on('zoomend', guardedBump);
@@ -1395,6 +1371,8 @@ export function MapCanvas(props: MapCanvasProps) {
     });
     m.on('mousemove', e => {
       const p = latest.current;
+      // Never raycast 3D geometry, rebuild hover outlines, or fire React hover updates mid-drag/orbit.
+      if (p.walk || m.isMoving() || (e.originalEvent as MouseEvent).buttons !== 0) return;
       const local = toLocal([e.lngLat.lng, e.lngLat.lat], p.project.origin);
       const neighbor = m.unproject([e.point.x + 10, e.point.y]);
       const near = toLocal([neighbor.lng, neighbor.lat], p.project.origin);
@@ -1430,7 +1408,9 @@ export function MapCanvas(props: MapCanvasProps) {
       }
       if (p.tool === 'select' || p.threeD) m.getCanvas().style.cursor = hover ? 'pointer' : '';
     });
-    m.on('move', reposition);
+    m.on('move', () => {
+      if (!latest.current.threeD) reposition();
+    });
     // In 3D the overlay projects through the scene camera, whose matrix only updates inside the
     // custom layer's render pass — 'move' fires before it, leaving symbols one frame behind the
     // basemap. Re-snap after every rendered frame so they track the model exactly.
@@ -1464,14 +1444,28 @@ export function MapCanvas(props: MapCanvasProps) {
     };
     const wrap = container.current?.parentElement;
     wrap?.addEventListener('wheel', forwardWheel, { capture: true, passive: false });
-    m.on('idle', () => refreshCityFilter());
+    // Idle also fires between walk frames on a warm map. Only new vector tiles can
+    // introduce footprints that the last filter pass has not seen. Edits call sync().
+    let cityTilesChanged = true;
+    m.on('sourcedata', event => {
+      if (
+        event.sourceDataType === 'content' &&
+        event.sourceId === (m.getLayer('kerros-city-3d') as { source?: string } | undefined)?.source
+      )
+        cityTilesChanged = true;
+    });
+    m.on('idle', () => {
+      if (!cityTilesChanged) return;
+      cityTilesChanged = false;
+      refreshCityFilter();
+    });
     m.on('click', e => {
       if (suppressClick.current) {
         suppressClick.current = false;
         return;
       }
       const p = latest.current;
-      if (p.tool === 'adopt' && p.canEdit && !p.threeD) {
+      if (p.tool === 'adopt' && p.canEdit) {
         adoptAt(e.point);
         return;
       }
@@ -1502,6 +1496,7 @@ export function MapCanvas(props: MapCanvasProps) {
     });
     return () => {
       clearTimeout(aimTimer);
+      clearTimeout(markerTimer);
       journey.current?.stop();
       journey.current = null;
       resize.disconnect();
@@ -1821,15 +1816,21 @@ export function MapCanvas(props: MapCanvasProps) {
       ? toLocal([cam.lng, cam.lat], p.project.origin)
       : floorPoint(m, w / 2, h / 2, floorLift(p.threeD));
     const pose = (position: Point) => ({ position, heading: planHeading, pitch: eyeLevel ? m.getPitch() : undefined });
-    if (!p.floorId || spaceAt(p.project, p.floorId, here)) return pose(here);
+    if (!p.floorId) {
+      if (p.project.buildings.length > 1) return pose(floorArrival(p.project, null, here));
+      const inBldg = p.project.objects.some(o => o.floorId && isSpace(o.kind) && o.rings?.length && inSpace(o, here));
+      if (!inBldg) return pose(here);
+      const plaza = p.project.objects.find(o => !o.floorId && o.kind === 'parcel' && o.rings?.length);
+      return pose(plaza ? plaza.position : here);
+    }
+    const atHere = spaceAt(p.project, p.floorId, here);
+    if (atHere && edgeClearance(atHere, here) >= 2) return pose(here);
     const spaces = p.project.objects
       .filter(o => o.floorId === p.floorId && isSpace(o.kind) && o.rings?.length)
       .sort((a, b) => objectArea(b) - objectArea(a));
-    // A concave plate's centroid can fall in its own courtyard, so take the largest space that
-    // actually contains the point it offers.
     for (const space of spaces) {
-      const at = spacePoint(p.project, space);
-      if (inSpace(space, at)) return pose(at);
+      const point = interiorPoint(space);
+      if (point) return pose(point);
     }
     return pose(here);
   };
@@ -1991,6 +1992,7 @@ export function MapCanvas(props: MapCanvasProps) {
     // but arriving with a car's flank filling half the frame is no way to start. A metre of room
     // first, where there is a metre to be had, then the walking radius.
     const position = unstick(unstick(start.position, walkWalls, 1), walkWalls);
+    m.stop();
     controller.setFieldOfView(walkFov);
     controller.attach(m, p.project.origin, { ...start, position });
     return () => {
@@ -2294,8 +2296,10 @@ export function MapCanvas(props: MapCanvasProps) {
     prevView.current = { threeD: props.threeD, walk: props.walk };
     const skipEase = (firstTilt.current && !!props.initialCamera) || props.walk || props.playing;
     firstTilt.current = false;
-    const pitch = props.threeD ? 35 : 0;
-    const bearing = siteBearing(props.project) + (props.threeD ? -12 : 0);
+    const pitch = props.threeD ? (props.project.viewDefaults?.pitch ?? 35) : 0;
+    const bearing = props.threeD
+      ? (props.project.viewDefaults?.bearing ?? siteBearing(props.project) - 12)
+      : siteBearing(props.project);
     const { clientWidth: w, clientHeight: h } = m.getCanvas();
     const stood = was.walk && !props.walk ? (leftAt.current ?? props.avatar) : null;
     leftAt.current = null;
@@ -2615,25 +2619,27 @@ export function MapCanvas(props: MapCanvasProps) {
     feedId?: string;
     name: string;
     width: number;
+    category?: string;
   }): 'full' | 'mini' | null => {
     // The walk HUD already names the occupied room. Area dots and labels turn a large interior
     // into a wall of text; reserve in-world markers for nearby devices and wayfinding instead.
     if (props.walk && (o.kind === 'room' || o.kind === 'zone' || o.kind === 'light')) return null;
     if (o.kind === 'light' && !pinned(o)) return null;
     if (pinned(o)) return 'full';
-    if (o.kind === 'room' || o.kind === 'zone')
-      // An area only earns a dot once it is big enough on screen to be worth pointing at. Without the
-      // width test a dense plan (a garage of 2.5 m bays, a warehouse of racks) peppers the view with
-      // markers for shapes a few pixels across.
+    if (o.kind === 'room' || o.kind === 'zone') {
+      // In 3D cutaway, skip auto-numbered corridor fragments (`· 2`, `· 3`) and never scatter
+      // grey mini-dots over rooms — show crisp architectural pill labels only when space permits.
+      if (props.threeD && o.category === 'circulation' && /\s·\s\d+$/.test(o.name)) return null;
       return ppm >= 3.5 && o.name.length * 6.5 <= o.width * ppm * 1.2
         ? 'full'
-        : ppm >= 1.8 && o.width * ppm >= 26
+        : !props.threeD && ppm >= 1.8 && o.width * ppm >= 26
           ? 'mini'
           : null;
+    }
     if (o.kind === 'poi' || o.kind === 'gate') return ppm >= 1.2 ? 'full' : ppm >= 0.5 ? 'mini' : null;
     return (['door', 'reader', 'turnstile'].includes(o.kind) ? ppm >= 6 : ppm >= 5)
       ? 'full'
-      : ppm >= 2.4
+      : !props.threeD && ppm >= 2.4
         ? 'mini'
         : null;
   };
@@ -2684,8 +2690,8 @@ export function MapCanvas(props: MapCanvasProps) {
   items.sort((a, b) => (pinned(a.o) ? 0 : (PRIORITY[a.o.kind] ?? 9)) - (pinned(b.o) ? 0 : (PRIORITY[b.o.kind] ?? 9)));
   const placed: { x: number; y: number; w: number; h: number }[] = [];
   const markers = items.filter(({ o, s, isLabel, mini, voidLabel }) => {
-    const w = mini ? 8 : isLabel ? (voidLabel ? 90 : Math.max(36, o.name.length * 3.6)) : 19,
-      h = mini ? 8 : isLabel ? (voidLabel ? 36 : 16) : 19;
+    const w = mini ? 8 : isLabel ? (voidLabel ? 96 : Math.max(52, o.name.length * 4.0 + 16)) : 18,
+      h = mini ? 8 : isLabel ? (voidLabel ? 36 : 23) : 18;
     if (!pinned(o) && placed.some(q => Math.abs(q.x - s.x) < q.w + w && Math.abs(q.y - s.y) < q.h + h)) return false;
     placed.push({ x: s.x, y: s.y, w, h });
     return true;
@@ -2763,7 +2769,7 @@ export function MapCanvas(props: MapCanvasProps) {
               data-oid={o.id}
               style={{ left: s.x, top: s.y }}
             >
-              <span>{o.name}</span>
+              <span>{o.name.replace(/\s·\s\d+$/, '')}</span>
               {o.kind === 'room' && <small>{Math.round(objectArea(o))} m²</small>}
               {voidLabel && o.kind === 'zone' && floor && (
                 <small>
@@ -3199,7 +3205,14 @@ export function MapCanvas(props: MapCanvasProps) {
           <button
             title="Reset north"
             aria-label="Reset north"
-            onClick={() => map.current?.easeTo({ bearing: siteBearing(props.project), pitch: props.threeD ? 35 : 0 })}
+            onClick={() =>
+              map.current?.easeTo({
+                bearing: props.threeD
+                  ? (props.project.viewDefaults?.bearing ?? siteBearing(props.project))
+                  : siteBearing(props.project),
+                pitch: props.threeD ? (props.project.viewDefaults?.pitch ?? 35) : 0,
+              })
+            }
           >
             <Compass size={18} />
           </button>

@@ -23,9 +23,9 @@ test('the varied Stockmann fit-out renders in plan and in the building viewer', 
   await expect(page.locator('.map-wrap')).toHaveAttribute('data-frame', 'ready');
   await page.getByRole('button', { name: '2D', exact: true }).click();
   for (const [label, file] of [
-    ['Beauty & cosmetics', 'ground'],
-    ['Books, toys & café', 'books'],
-    ['Offices · marketing', 'office'],
+    ['Beauty, cosmetics & luxury', 'ground'],
+    ["Children's world & sport", 'children'],
+    ['Heritage offices & design studio', 'office'],
     ['Accessories & café', 'mezzanine'],
     ['Parking P1', 'garage'],
   ]) {
@@ -36,7 +36,7 @@ test('the varied Stockmann fit-out renders in plan and in the building viewer', 
     await page.screenshot({ path: info.outputPath(`${file}-plan.png`) });
   }
   await page.getByRole('button', { name: 'Active floor' }).click();
-  await page.locator('.place-option').filter({ hasText: 'Offices · marketing' }).first().click();
+  await page.locator('.place-option').filter({ hasText: 'Heritage offices & design studio' }).first().click();
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await page.waitForFunction(() => {
     const map = (window as any).__kerrosMap;

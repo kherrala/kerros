@@ -11,8 +11,7 @@ interface FloorPlan {
   west: Department[];
   east: Department[];
   centre: string[];
-  spine: number;
-  width: number;
+  aisleWidth: number;
 }
 const retail = (name: string, span: number, depth: number, use: Use = 'retail', enclosed = false): Department => ({
   name,
@@ -29,219 +28,199 @@ const office = (name: string, span: number, depth: number, use: Use = 'office', 
   enclosed,
 });
 
-// Each storey has a programme and its own bay rhythm. The facade establishes the two wing axes;
-// corridors and lift/escalator approaches are reserved before a single department is placed.
+// Authentic Stockmann Helsinki floor-by-floor programme (Sigurd Frosterus 1930 architectural grid
+// around the central Valopiha light well, aligned to the real Helsinki flagship store directory).
 const PLANS: Record<string, FloorPlan> = {
   'floor-basement': {
     west: [
-      retail('Fresh produce', 23, 13),
-      retail('Bakery', 16, 10),
-      retail('Deli & sushi', 22, 13),
-      retail('Market café', 17, 11, 'lounge'),
-      retail('Wine & beverages', 22, 15),
+      retail('Fresh produce & greengrocer', 24, 13),
+      retail('Herkku bakery & pastry', 18, 12),
+      retail('Deli, fish & sushi counter', 22, 13),
+      retail('Herkku Bistro', 16, 12, 'lounge'),
+      retail('Alko & fine wines', 20, 13),
     ],
     east: [
-      retail('Goods receiving', 18, 12, 'service', true),
-      retail('Cold store', 13, 10, 'service', true),
-      retail('Food preparation', 17, 12, 'service', true),
-      retail('Dairy & frozen', 24, 14),
-      retail('Pantry & groceries', 28, 13),
+      retail('Cold store & receiving', 20, 12, 'service', true),
+      retail('Food preparation kitchen', 18, 12, 'service', true),
+      retail('Dairy, cheese & charcuterie', 30, 13),
+      retail('Pantry & international groceries', 32, 13),
     ],
-    centre: ['Market hall', 'Checkout court', 'Seasonal food', 'Household essentials'],
-    spine: -1,
-    width: 4.5,
+    centre: ['Herkku market hall', 'Checkout concourse', 'Seasonal gourmet', 'Beverages & pantry'],
+    aisleWidth: 4.5,
   },
   'floor-b1': {
     west: [
-      retail('Home electronics', 30, 15),
-      retail('Phones & computing', 24, 12),
-      retail('Pet supplies', 24, 13),
-      retail('Customer collection', 22, 11, 'service', true),
+      retail('Power home electronics', 32, 13),
+      retail('Phones, laptops & computing', 26, 13),
+      retail('Audio & smart home', 22, 13),
+      retail('Click & collect desk', 20, 12, 'service', true),
     ],
     east: [
-      retail('Repairs workshop', 16, 10, 'service', true),
-      retail('Technical service', 15, 12, 'service', true),
-      retail('Audio showroom', 24, 14),
-      retail('Gaming & cameras', 25, 11),
-      retail('Returns desk', 20, 13),
+      retail('Mister Minit & watch service', 18, 12, 'service', true),
+      retail('Small kitchen appliances', 28, 13),
+      retail('Customer service & Tax Free', 28, 13, 'lounge'),
+      retail('Returns & parcel lockers', 26, 12, 'service', true),
     ],
-    centre: ['Product demonstrations', 'Click & collect', 'Smart home', 'Service lounge'],
-    spine: 1,
-    width: 4,
+    centre: ['Electronics demonstration hall', 'MyStockmann lounge', 'Smart living showcase', 'CityForum passage'],
+    aisleWidth: 4.2,
   },
   'floor-ground': {
     west: [
-      retail('Fragrances', 27, 12),
-      retail('Skincare', 25, 14),
-      retail('Makeup studio', 18, 11),
-      retail('Watches & jewellery', 30, 15),
+      retail('Fragrances & perfumery', 28, 13),
+      retail('Skincare & luxury cosmetics', 28, 13),
+      retail('Makeup & beauty studio', 22, 13),
+      retail('Watches & fine jewellery', 22, 13),
     ],
     east: [
-      retail('Personal shopping', 18, 11, 'lounge', true),
-      retail('Beauty treatments', 14, 10, 'service', true),
-      retail('Accessories', 30, 14),
-      retail('Luxury boutiques', 25, 12),
-      retail('Gift wrapping', 13, 10, 'service', true),
+      retail('Argos personal shopping salon', 18, 12, 'lounge', true),
+      retail('Argos luxury boutiques', 28, 13),
+      retail('Designer handbags & leather', 30, 13),
+      retail('Espresso House & florist', 24, 13, 'lounge'),
     ],
-    centre: ['Beauty atrium', 'Seasonal gifts', 'Consultation lounge', 'New collections'],
-    spine: -2,
-    width: 5,
+    centre: ['Valopiha beauty hall', 'Seasonal luxury court', "Robert's Coffee & treats", 'Argos accessories pavilion'],
+    aisleWidth: 5.0,
   },
   'floor-01': {
     west: [
-      retail('Designer collections', 32, 16),
-      retail('Knitwear', 23, 12),
-      retail('Occasionwear', 24, 15),
-      retail('Fitting salon', 21, 10, 'service', true),
+      retail("Men's tailoring & suits", 32, 13),
+      retail('Shirts & knitwear', 24, 13),
+      retail('Casual menswear', 26, 13),
+      retail('Made-to-measure salon', 18, 12, 'service', true),
     ],
     east: [
-      retail('Lingerie', 24, 11),
-      retail('Contemporary fashion', 34, 15),
-      retail('Studio collections', 27, 13),
-      retail('Alterations', 15, 10, 'service', true),
+      retail('Argos alterations & fitting', 18, 12, 'service', true),
+      retail("Argos men's outerwear & coats", 28, 13),
+      retail("Men's denim & contemporary", 30, 13),
+      retail("Men's underwear & loungewear", 24, 13),
     ],
-    centre: ['Capsule collections', 'Denim studio', 'Personal styling', 'Fashion lounge'],
-    spine: 2,
-    width: 4,
+    centre: ['Nordic menswear gallery', 'Formalwear showcase', "Men's accessories", 'Argos tailoring lounge'],
+    aisleWidth: 4.4,
   },
   'floor-02': {
     west: [
-      retail('Tailoring & suits', 30, 14),
-      retail('Shirts', 20, 12),
-      retail('Casual menswear', 30, 15),
-      retail('Tailor workshop', 20, 10, 'service', true),
+      retail("Women's designer collections", 32, 13),
+      retail('Nordic & Finnish fashion', 26, 13),
+      retail('Contemporary womenswear', 24, 13),
+      retail('Styling & fitting salon', 18, 12, 'service', true),
     ],
     east: [
-      retail('Mens shoes', 30, 13),
-      retail('Denim', 28, 16),
-      retail('Sportswear', 25, 12),
-      retail('Fitting rooms', 17, 10, 'service', true),
+      retail('Argos private styling suite', 18, 12, 'service', true),
+      retail('Argos Relove boutique & café', 26, 13, 'lounge'),
+      retail('Occasionwear & dresses', 28, 13),
+      retail('Knitwear & cashmere', 28, 13),
     ],
-    centre: ['New-season menswear', 'Accessories studio', 'Style consultation', 'Lounge & collection'],
-    spine: -3,
-    width: 4.2,
+    centre: ['Atrium fashion promenade', 'Capsule collections', 'Women denim gallery', 'Argos fashion café'],
+    aisleWidth: 4.4,
   },
   'floor-03': {
     west: [
-      retail('Footwear gallery', 35, 15),
-      retail('Handbags', 25, 12),
-      retail('Travel luggage', 25, 14),
-      retail('Leather care', 15, 9, 'service', true),
+      retail("Women's footwear gallery", 32, 13),
+      retail("Men's footwear & boots", 26, 13),
+      retail('Outdoor wear & Halti', 24, 13),
+      retail('Shoe fitting & care suite', 18, 12, 'service', true),
     ],
     east: [
-      retail('Sunglasses', 20, 11),
-      retail('Designer accessories', 30, 14),
-      retail('Comfort footwear', 30, 13),
-      retail('Stock & collection', 20, 10, 'service', true),
+      retail('Argos luggage & stock suite', 18, 12, 'service', true),
+      retail('Argos travel & leather goods', 28, 13),
+      retail('Coats & winter outerwear', 28, 13),
+      retail('Lingerie & hosiery', 26, 13),
     ],
-    centre: ['Shoe fitting lounge', 'Seasonal accessories', 'Travel shop', 'Brand gallery'],
-    spine: 3,
-    width: 4.5,
+    centre: ['Footwear fitting lounge', 'Seasonal coats court', 'Travel & bags gallery', 'Argos footwear atrium'],
+    aisleWidth: 4.5,
   },
   'floor-04': {
     west: [
-      retail('Toys & discovery', 30, 16),
-      retail('Baby & nursery', 28, 13),
-      retail('Junior fashion', 26, 12),
-      retail('Family room', 16, 10, 'lounge', true),
+      retail('Marimekko & home textiles', 30, 13),
+      retail('Iittala, Arabia & tableware', 28, 13),
+      retail('Kitchen & culinary', 24, 13),
+      retail('Interior design studio', 18, 12, 'meeting', true),
     ],
     east: [
-      retail('Outdoor equipment', 30, 15),
-      retail('Sport & fitness', 28, 13),
-      retail('Junior denim', 25, 14),
-      retail('Equipment service', 17, 10, 'service', true),
+      retail('Argos Vepsäläinen showroom', 32, 13),
+      retail('Bedroom & bath textiles', 26, 13),
+      retail('Nordic lighting & decor', 24, 13),
+      retail('Mumin Kaffe & gift wrap', 18, 12, 'lounge'),
     ],
-    centre: ['Play & demonstration', 'School essentials', 'Activewear studio', 'Family lounge'],
-    spine: -1.5,
-    width: 4.8,
+    centre: ['Finnish design showcase', 'Seasonal living court', 'Tableware pavilion', 'Argos home lounge'],
+    aisleWidth: 4.6,
   },
   'floor-05': {
     west: [
-      retail('Living room settings', 35, 16),
-      retail('Bedroom showroom', 30, 14),
-      retail('Interior consultation', 17, 11, 'lounge', true),
-      retail('Order collection', 18, 10, 'service', true),
+      retail('XS Lelut toy world', 32, 13),
+      retail('Baby & A-T Lastenturva', 26, 13),
+      retail("Children's fashion & shoes", 24, 13),
+      retail('Family nursing & lounge', 18, 12, 'lounge', true),
     ],
     east: [
-      retail('Kitchen & dining', 30, 15),
-      retail('Lighting gallery', 25, 12),
-      retail('Home textiles', 30, 14),
-      retail('Design studio', 15, 10, 'meeting', true),
+      retail('Argos sports fitting & service', 18, 12, 'service', true),
+      retail('Argos sports & outdoor gear', 30, 13),
+      retail('Activewear & running', 28, 13),
+      retail('Junior denim & school', 24, 13),
     ],
-    centre: ['Home showroom', 'Tableware', 'Seasonal living', 'Material library'],
-    spine: 1.5,
-    width: 4.5,
+    centre: ['Play & discovery court', 'Outdoor adventure gallery', 'Kids footwear plaza', 'Argos family lounge'],
+    aisleWidth: 4.6,
   },
   'floor-06': {
     west: [
-      retail('Academic bookstore', 34, 15),
-      retail('Reading room', 24, 12, 'lounge'),
-      retail('Author events', 24, 15, 'meeting', true),
-      retail('Book collection', 18, 10, 'service', true),
+      retail('Pihlajalinna medical clinic', 28, 12, 'service', true),
+      retail('Instrumentarium opticians', 24, 12, 'retail', true),
+      retail('Hair & beauty salon', 26, 13, 'lounge'),
+      retail('Nail & spa studio', 22, 12, 'service', true),
     ],
     east: [
-      retail('Restaurant dining', 33, 16, 'lounge'),
-      retail('Restaurant kitchen', 20, 12, 'service', true),
-      retail('Café', 27, 14, 'lounge'),
-      retail('Private dining', 20, 11, 'meeting', true),
+      retail('White Dress bridal salon', 24, 12, 'retail', true),
+      retail('Stockmann First Lounge', 34, 13, 'lounge'),
+      retail('Customer concierge', 20, 13, 'lounge'),
+      retail('Wellness & physiotherapy', 22, 12, 'service', true),
     ],
-    centre: ['Events forum', 'Books & gifts', 'Restaurant foyer', 'Reading lounge'],
-    spine: 0,
-    width: 5,
+    centre: ['Wellness reception court', 'Beauty services gallery', 'Quiet reading lounge', 'Atrium skylight terrace'],
+    aisleWidth: 4.6,
   },
   'floor-07': {
     west: [
-      office('Buying team · fashion', 28, 14),
-      office('Sample review', 16, 10, 'meeting', true),
-      office('Buying team · home', 28, 14),
-      office('Supplier meeting', 12, 9, 'meeting', true),
-      office('Team kitchen', 16, 11, 'lounge', true),
+      office('Fazer 8th Floor dining hall', 38, 13, 'lounge'),
+      office('Fazer bakery & pastry bar', 28, 13, 'lounge'),
+      office('Bistro & wine bar', 34, 13, 'lounge'),
     ],
     east: [
-      office('Finance & planning', 26, 13),
-      office('Budget meeting', 13, 9, 'meeting', true),
-      office('Operations', 27, 15),
-      office('Administration', 22, 12),
-      office('Records', 12, 9, 'service', true),
+      office('Fazer main kitchen', 24, 12, 'service', true),
+      office('Panoramic café & views', 32, 13, 'lounge'),
+      office('Tourist & main service point', 22, 13, 'office'),
+      office('Private dining salon', 22, 12, 'meeting', true),
     ],
-    centre: ['Project workspace', 'Materials library', 'Collaboration studio', 'Staff commons'],
-    spine: -2,
-    width: 3.2,
+    centre: ['Valopiha dining gallery', 'Fazer coffee lounge', 'Stockmann Roof foyer', 'Helsinki view terrace'],
+    aisleWidth: 4.4,
   },
   'floor-08': {
     west: [
-      office('Creative studio', 32, 15),
-      office('Campaign workshop', 20, 12, 'meeting', true),
-      office('Brand & communications', 30, 14),
-      office('Interview suite', 18, 10, 'meeting', true),
+      office('Creative & visual studio', 34, 13),
+      office('Design atelier', 22, 12, 'meeting', true),
+      office('Brand & buying gallery', 44, 13),
     ],
     east: [
-      office('Digital marketing', 28, 14),
-      office('Content review', 15, 10, 'meeting', true),
-      office('People & culture', 25, 13),
-      office('Training room', 20, 12, 'meeting', true),
-      office('Wellbeing room', 12, 9, 'lounge', true),
+      office('Campaign conference suite', 22, 12, 'meeting', true),
+      office('Editorial & press showroom', 32, 13),
+      office('People & culture studio', 28, 13),
+      office('Staff library & kitchen', 18, 12, 'lounge', true),
     ],
-    centre: ['Design collaboration', 'Media library', 'Learning commons', 'Staff lounge'],
-    spine: 2.5,
-    width: 3.5,
+    centre: ['Valopiha studio promenade', 'Merchandising archive', 'Nordic design commons', 'Atrium staff lounge'],
+    aisleWidth: 4.2,
   },
   'floor-09': {
     west: [
-      office('F8 lounge', 30, 16, 'lounge'),
-      office('Boardroom', 24, 13, 'meeting', true),
-      office('Leadership offices', 22, 12, 'office', true),
-      office('Guest lounge', 24, 14, 'lounge'),
+      office('F8 Executive Lounge', 34, 13, 'lounge'),
+      office('Frosterus Boardroom', 24, 12, 'meeting', true),
+      office('Leadership suite', 22, 12, 'office', true),
+      office('Guest reception lounge', 20, 13, 'lounge'),
     ],
     east: [
-      office('Management team', 27, 14),
-      office('Conference suite', 25, 13, 'meeting', true),
-      office('Private dining', 24, 15, 'lounge', true),
-      office('Executive support', 24, 11),
+      office('Heritage conference hall', 24, 12, 'meeting', true),
+      office('Executive management gallery', 32, 13),
+      office('Executive support desk', 20, 13),
+      office('Conservatory dining salon', 24, 12, 'lounge', true),
     ],
-    centre: ['Executive reception', 'Strategy studio', 'Guest conference foyer', 'F8 event space'],
-    spine: 0.5,
-    width: 4,
+    centre: ['Executive atrium gallery', 'Strategy studio', 'Conservatory foyer', 'Rooftop event pavilion'],
+    aisleWidth: 4.2,
   },
 };
 
@@ -265,6 +244,8 @@ export function stockmannFitout(p: ProjectDocument, floorId: string, outline: Ri
   if (!plan) throw new Error(`No floor programme for ${floorId}`);
   const isOffice = ['floor-07', 'floor-08', 'floor-09'].includes(floorId);
   const f = new FloorProgramme(p, floorId, [outline, ...holes], isOffice ? 'carpet' : 'terrazzo');
+
+  // 1. Structural vertical cores & washrooms (identical column-grid alignment across all storeys).
   f.claim({ name: 'East washrooms', use: 'service', enclosed: true }, box(26, -2, 31, 5));
   f.claim({ name: 'West washrooms', use: 'service', enclosed: true }, box(-37, -6, -32, -1));
   f.claim({ name: 'East lift & stair lobby', use: 'circulation' }, box(20, -4, 31, 17));
@@ -278,35 +259,60 @@ export function stockmannFitout(p: ProjectDocument, floorId: string, outline: Ri
   f.claim({ name: 'North escalator hall', use: 'circulation' }, box(1.5, 16, 20, 35), 0, 1);
   if (!holes.length)
     f.claim({ name: plan.centre[0], use: floorId === 'floor-ground' ? 'retail' : 'lounge' }, box(-9, -9, 17, 17));
+
+  // 2. Monumental orthogonal Valopiha Atrium Promenade ringing all four sides of the light well.
   f.claim({ name: 'Atrium promenade', use: 'circulation' }, box(-13.5, -13.5, 20, 21), 0, 1);
 
+  // 3. Crisp straight facade-parallel gallery aisles along Mannerheimintie (East) & Keskuskatu (West).
   const west = wing([-51.6, 2.5], [34.6, 64.6]),
     east = wing([57.2, 40.2], [21.3, -56.7]);
   for (const [basis, departments, title] of [
     [west, plan.west, 'West'],
     [east, plan.east, 'East'],
   ] as const) {
-    const depth = Math.max(...departments.map(d => d.depth));
+    const depth = Math.max(14, ...departments.map(d => d.depth));
     f.claim(
-      { name: `${title} department corridor`, use: 'circulation' },
-      basis.band(-2, basis.length + 2, depth, depth + plan.width),
+      { name: `${title} gallery aisle`, use: 'circulation' },
+      basis.band(-2, basis.length + 2, depth, depth + plan.aisleWidth),
       basis.angle,
       1,
     );
   }
-  // Deliberately different diagonals and cross aisles, with broad junctions at the vertical cores.
+
+  // 4. Clean orthogonal axial cross-passages linking Valopiha straight to cores and wings (no crooked diagonals).
   f.path(
-    'West cross passage',
+    'West axial passage',
     [
       [-39, -8],
-      [-23, -8],
-      [-12, -8],
+      [-14, -8],
     ],
-    plan.width,
+    plan.aisleWidth,
   );
-  f.path('North cross passage', [west.at(81, 18), [-3 + plan.spine, 33], [17, 30], east.at(10, 18)], plan.width);
-  f.path('South cross passage', [west.at(8, 18), [-16 + plan.spine, -25], [3, -28], east.at(78, 18)], plan.width);
-  f.path('East cross passage', [[19, 8], [34, 8], east.at(38, 18)], plan.width);
+  f.path(
+    'East axial passage',
+    [
+      [20, 8],
+      [42, 8],
+    ],
+    plan.aisleWidth,
+  );
+  f.path(
+    'North axial passage',
+    [
+      [8.5, 20],
+      [8.5, 42],
+    ],
+    plan.aisleWidth,
+  );
+  f.path(
+    'South axial passage',
+    [
+      [8.5, -13],
+      [8.5, -36],
+    ],
+    plan.aisleWidth,
+  );
+
   if (floorId === 'floor-ground') {
     f.path(
       'Aleksanterinkatu entrance concourse',
@@ -325,6 +331,15 @@ export function stockmannFitout(p: ProjectDocument, floorId: string, outline: Ri
         [11, -23],
       ],
       4.5,
+    );
+    f.path(
+      'Mannerheimintie entrance concourse',
+      [
+        [36, -16],
+        [28, -13],
+        [17, -11],
+      ],
+      5.0,
     );
     f.path(
       'Keskuskatu entrance concourse',
@@ -346,46 +361,38 @@ export function stockmannFitout(p: ProjectDocument, floorId: string, outline: Ri
       ],
       5,
     );
+
+  // 5. Clean rectangular perimeter department & salon bays (zero sawtooth chamfers, zero cramped cubicle strips).
   for (const [basis, departments] of [
     [west, plan.west],
     [east, plan.east],
   ] as const) {
     let along = 0;
     const total = departments.reduce((sum, d) => sum + d.span, 0);
-    for (const [i, spec] of departments.entries()) {
+    const far = Math.max(14, ...departments.map(d => d.depth));
+    for (const spec of departments) {
       const end = along + (basis.length * spec.span) / total;
-      // A setback at alternate suite entrances makes alcoves instead of a wall of identical boxes.
-      const far = Math.max(...departments.map(d => d.depth));
-      const chamfer = i % 2 ? 2 : 0;
-      const shape: Ring = [
-        basis.at(along, 0),
-        basis.at(end, 0),
-        basis.at(end, far - chamfer),
-        basis.at(end - chamfer, far),
-        basis.at(along, far),
-        basis.at(along, 0),
-      ];
-      if (isOffice && spec.enclosed) {
-        const depth = spec.use === 'meeting' ? 7 : spec.use === 'office' ? 6 : 5.5;
-        const count = Math.max(2, Math.ceil((end - along) / 6));
-        const bay = (end - along) / count;
-        for (let room = 0; room < count; room++) {
-          const start = along + bay * room,
-            stop = start + bay;
-          f.claim(
-            { ...spec, name: `${spec.name} ${room + 1}` },
-            basis.band(start, stop, far - depth, far),
-            basis.angle,
-            12,
-          );
-        }
-        f.claim({ name: `${spec.name} breakout`, use: 'lounge' }, shape, basis.angle, 12);
-      } else f.claim(spec, shape, basis.angle, 20);
+      if (spec.enclosed) {
+        // Place enclosed salons/clinics/kitchens/boardrooms as clean proportional architectural rooms
+        // set inward beside the gallery aisle so street-facing facade windows keep continuous daylight.
+        const roomDepth = Math.min(far - 1.2, spec.use === 'meeting' ? 8.5 : 9.0);
+        f.claim(spec, basis.band(along, end, far - roomDepth, far), basis.angle, 16);
+        f.claim(
+          { name: `${spec.name} gallery`, use: 'lounge' },
+          basis.band(along, end, 0, far - roomDepth),
+          basis.angle,
+          16,
+        );
+      } else {
+        f.claim(spec, basis.band(along, end, 0, far), basis.angle, 20);
+      }
       along = end;
     }
   }
+
+  // 6. Clean orthogonal inner gallery quadrants around the Valopiha atrium.
   const centralUse: Use = isOffice ? 'office' : 'retail';
-  const cells = [box(-55, -55, -14, 5), box(-55, 5, 1, 70), box(20, -60, 60, 8), box(20, 8, 60, 70)];
+  const cells = [box(-55, -55, -13.5, 4), box(-55, 4, 8.5, 70), box(8.5, -60, 60, 8), box(8.5, 8, 60, 70)];
   cells.forEach((cell, i) =>
     f.claim(
       { name: plan.centre[i], use: i === 3 && isOffice ? 'lounge' : centralUse },
@@ -395,7 +402,7 @@ export function stockmannFitout(p: ProjectDocument, floorId: string, outline: Ri
     ),
   );
   f.remainder({
-    name: isOffice ? 'Collaboration commons' : 'Open display gallery',
+    name: isOffice ? 'Atrium gallery commons' : 'Open display gallery',
     use: isOffice ? 'lounge' : 'retail',
   });
   f.finish();

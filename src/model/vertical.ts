@@ -32,14 +32,23 @@ export const shaftKey = (object: SiteObject) =>
  *  inference. A shaft that declares nothing serves the floor it stands on and no other: better to
  *  draw a stair going nowhere, which is visibly wrong and easy to fix, than to invent a connection
  *  that routing would then happily send someone through. */
+const verticalCache = new WeakMap<ProjectDocument, { len: number; verticals: SiteObject[] }>();
+function verticalObjects(project: ProjectDocument): SiteObject[] {
+  const cached = verticalCache.get(project);
+  if (cached && cached.len === project.objects.length) return cached.verticals;
+  const verticals = project.objects.filter(o => isVertical(o.kind));
+  verticalCache.set(project, { len: project.objects.length, verticals });
+  return verticals;
+}
+
 export function servedFloors(project: ProjectDocument, object: SiteObject): Floor[] {
   // Every twin's reach, not just this one's. A plan sheet only says what is on its own storey, so an
   // import gives the same stair once per floor it is drawn on, each claiming only that floor. Read
   // together they say what the stair actually connects — which is the question being asked, and the
   // reason a stair imported from three sheets is one flight and not three plates.
   const key = shaftKey(object);
-  const ids = project.objects
-    .filter(o => isVertical(o.kind) && shaftKey(o) === key)
+  const ids = verticalObjects(project)
+    .filter(o => shaftKey(o) === key)
     .flatMap(o => (o.servedFloorIds?.length ? o.servedFloorIds : o.floorId ? [o.floorId] : []));
   return [...new Set(ids.length ? ids : object.floorId ? [object.floorId] : [])]
     .map(id => project.floors.find(f => f.id === id))

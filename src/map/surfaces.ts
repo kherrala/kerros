@@ -19,7 +19,10 @@ interface Entry {
 
 /** Batch static surfaces by material, retaining triangle ownership for picking/highlights. */
 export class SurfaceBatch {
-  private pending = new Map<string, { material: THREE.Material; outdoor: boolean; entries: Entry[] }>();
+  private pending = new Map<
+    string,
+    { material: THREE.Material; outdoor: boolean; castShadow: boolean; entries: Entry[] }
+  >();
   private meshes: THREE.Mesh[] = [];
   /** Side of the square cells the batch is cut into, in scene metres; 0 batches a whole material
    *  into one mesh. Looking down on a floor from above, every part of it is in the frame and one
@@ -32,15 +35,16 @@ export class SurfaceBatch {
   /** `outdoor` puts the surface on the OUTSIDE layer, out of reach of the interior lighting. It is
    *  part of the bucket key as well as a property of the mesh: two surfaces that share a material
    *  but not a side of the wall cannot be merged into one mesh, because a mesh sits on one layer. */
-  add(geometry: THREE.BufferGeometry, material: THREE.Material, id: string, outdoor = false) {
+  add(geometry: THREE.BufferGeometry, material: THREE.Material, id: string, outdoor = false, castShadow = true) {
     let cell = '';
     if (this.chunk > 0) {
       geometry.computeBoundingBox();
       const box = geometry.boundingBox!;
       cell = `|${Math.floor((box.min.x + box.max.x) / 2 / this.chunk)},${Math.floor((box.min.y + box.max.y) / 2 / this.chunk)}`;
     }
-    const key = `${material.uuid}|${outdoor ? 'out' : 'in'}${cell}`;
-    const bucket = this.pending.get(key) ?? { material, outdoor, entries: [] };
+    const shadowKey = castShadow ? 's' : 'n';
+    const key = `${material.uuid}|${outdoor ? 'out' : 'in'}|${shadowKey}${cell}`;
+    const bucket = this.pending.get(key) ?? { material, outdoor, castShadow, entries: [] };
     bucket.entries.push({ geometry, id });
     this.pending.set(key, bucket);
   }
@@ -68,13 +72,18 @@ export class SurfaceBatch {
       if (!material) return;
       const geometry = o.geometry.clone();
       geometry.applyMatrix4(o.matrixWorld);
-      this.add(geometry, material, id, outdoor);
+      this.add(geometry, material, id, outdoor, o.castShadow && !material.transparent);
     });
     return leftovers;
   }
 
-  finish(scene: THREE.Scene) {
-    for (const { material, outdoor, entries } of this.pending.values()) {
+  /** Include a reattached static mesh in selection outlines without resubmitting its vertices. */
+  track(object: THREE.Object3D) {
+    if (object instanceof THREE.Mesh && object.userData.spans) this.meshes.push(object);
+  }
+
+  finish(scene: THREE.Object3D) {
+    for (const { material, outdoor, castShadow, entries } of this.pending.values()) {
       const geometries = entries.map(({ geometry }) => (geometry.index ? geometry.toNonIndexed() : geometry));
       const spans: Span[] = [];
       let start = 0;
@@ -87,8 +96,9 @@ export class SurfaceBatch {
       const mesh = new THREE.Mesh(geometry, material);
       if (outdoor) mesh.layers.set(OUTSIDE);
       mesh.userData.spans = spans;
-      mesh.castShadow = mesh.receiveShadow = !material.transparent;
-      if (material.transparent && !material.depthWrite) mesh.raycast = () => {};
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = !material.transparent;
+      if (material.transparent && !material.depthWrite && !material.userData.windowPane) mesh.raycast = () => {};
       scene.add(mesh);
       this.meshes.push(mesh);
       geometries.forEach(g => g.dispose());
@@ -106,7 +116,7 @@ export class SurfaceBatch {
       for (const span of mesh.userData.spans as Span[])
         if (span.id === id) {
           for (let i = span.start; i < span.start + span.count; i++)
-            points.push(position.getX(i), position.getY(i), position.getZ(i));
+            points.push(position.getX(i), position.getY(i), position.getZ(i) + mesh.position.z);
         }
     }
     if (!points.length) return null;

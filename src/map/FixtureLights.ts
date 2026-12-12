@@ -172,6 +172,11 @@ export class FixtureLights {
       light.position.z -= 0.12;
       light.color.copy(this.colors[i]);
       light.distance = spec.range;
+      const far = Math.max(4, spec.range);
+      if (Math.abs(light.shadow.camera.far - far) > 0.25) {
+        light.shadow.camera.far = far;
+        light.shadow.camera.updateProjectionMatrix();
+      }
       light.intensity = spec.intensity * fixtureOutput(o.id, seconds, spec.flicker);
     });
     this.active = next;

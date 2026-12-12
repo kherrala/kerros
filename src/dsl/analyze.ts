@@ -364,7 +364,15 @@ export function lintProject(project: ProjectDocument, options: LintOptions = {})
   // Door swing clearance checks (catch stairs/elevators/fixtures blocking hinged/double doors)
   const barriersById = new Map(project.barriers.map(b => [b.id, b]));
   for (const door of project.objects) {
-    if (door.kind !== 'door' || door.doorType === 'sliding' || !door.barrierId) continue;
+    if (
+      door.kind !== 'door' ||
+      door.doorType === 'sliding' ||
+      door.doorType === 'revolving' ||
+      door.doorType === 'arch' ||
+      door.doorType === 'vestibule' ||
+      !door.barrierId
+    )
+      continue;
     const barrier = barriersById.get(door.barrierId);
     if (!barrier) continue;
     const [a, z] = barrierEnds(project, barrier);
@@ -376,7 +384,12 @@ export function lintProject(project: ProjectDocument, options: LintOptions = {})
     const nx = -uy * swing;
     const ny = ux * swing;
     const off = door.offset ?? len / 2;
-    const leaf = door.doorType === 'double' ? door.width / 2 : door.width;
+    const leaf =
+      door.doorType === 'storefront'
+        ? Math.min(door.width / 2, 1.2)
+        : door.doorType === 'double'
+          ? door.width / 2
+          : door.width;
     const samples: Point[] = [
       [a[0] + ux * off + nx * (leaf * 0.45), a[1] + uy * off + ny * (leaf * 0.45)],
       [a[0] + ux * off + nx * (leaf * 0.8), a[1] + uy * off + ny * (leaf * 0.8)],

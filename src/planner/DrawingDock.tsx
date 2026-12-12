@@ -260,7 +260,7 @@ export function DrawingDock({
           <button
             className={tool === 'adopt' ? 'active' : ''}
             aria-label="Adopt building from map"
-            title="Adopt building from map"
+            title="Adopt building from map (generates Kerros DSL from OpenStreetMap + basemap)"
             onClick={() => chooseTool('adopt')}
           >
             <Landmark size={19} />

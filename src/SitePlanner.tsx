@@ -31,7 +31,7 @@ import { statusTone } from './adapters/status';
 import { useProjectPersistence } from './adapters/useProjectPersistence';
 import { AlignmentPanel, ImportDialog } from './components/ImportDialog';
 import { Inspector } from './components/Inspector';
-import { NavigatePanel } from './components/NavigatePanel';
+const NavigatePanel = lazy(() => import('./components/NavigatePanel').then(m => ({ default: m.NavigatePanel })));
 import { StructureView, type StructureTarget } from './components/StructureView';
 import { Modal } from './components/controls';
 import { importPlanEntities, type PlanImportReport } from './import/planImport';
@@ -151,6 +151,7 @@ export function SitePlanner({
     codeAppliedRef.current = initial.dsl ? initial : null;
     setCodeDiverged(false);
   }, [initial, readOnly]);
+  const hasFootprints = Boolean(adapters.basemap?.vectorSchema?.footprints);
   const [palette, setPalette] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(initialView?.mode === 'edit' && !readOnly && !codeFirst);
@@ -321,15 +322,16 @@ export function SitePlanner({
   }, [selected]);
   const { state: saveState, flush, saveNow } = useProjectPersistence(project, adapters.projects, !readOnly, notify);
   const applyCompiledProject = useCallback(
-    async (document: ProjectDocument, source?: string) => {
+    async (document: ProjectDocument, source?: string, skipValidate = false) => {
       const prevOrigin = latestProject.current.origin;
       const dsl = source !== undefined ? { source, authoring: 'code' as const } : document.dsl;
-      const next = validateProject({
+      const stamped: ProjectDocument = {
         ...document,
         ...(dsl ? { dsl } : {}),
         id: latestProject.current.id,
         updatedAt: new Date().toISOString(),
-      });
+      };
+      const next = skipValidate ? stamped : validateProject(stamped);
       latestProject.current = next;
       codeAppliedRef.current = next;
       setCodeDiverged(false);
@@ -357,7 +359,7 @@ export function SitePlanner({
         const [lng, lat] = toLngLat(centerLocal, next.origin);
         m.easeTo({ center: [lng, lat], bearing: next.origin[2] ?? 0, duration: 400 });
       }
-      await saveNow(next);
+      void saveNow(next);
     },
     [saveNow],
   );
@@ -492,6 +494,65 @@ export function SitePlanner({
     vertexMove,
     updateObject,
   } = drawing;
+  const osmPickRef = useRef(false);
+  const adoptingRef = useRef(false);
+  const armMapPick = useCallback(
+    (on: boolean) => {
+      osmPickRef.current = on;
+      if (on) {
+        display.setBasemapMode('host');
+        notify('Click buildings on the map to generate DSL from OSM (Esc to stop).');
+      }
+      setTool(on ? 'adopt' : 'select');
+      setDraft([]);
+    },
+    [display, notify, setDraft, setTool],
+  );
+  useEffect(() => {
+    if (!initialCode?.pickFromMap || readOnly || !hasFootprints) return;
+    setFloorId(null);
+    armMapPick(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialCode?.pickFromMap, readOnly, hasFootprints]);
+  const handleAdoptFromMap = useCallback(
+    async (adopted: {
+      rings: Point[][];
+      lngLatRings: [number, number][][];
+      sourceId: string | number;
+      storeys: number;
+      name: string;
+    }) => {
+      if (adoptingRef.current) return;
+      const curr = latestProject.current;
+      if (curr.buildings.some(b => b.sourceId === adopted.sourceId)) return notify('Building already in project.');
+      const empty = !curr.barriers.length && !curr.objects.length;
+      const starter = curr.name === 'Untitled Code Plan' && curr.floors.length <= 1 && curr.objects.length <= 8;
+      if (!empty && !starter && !osmPickRef.current && !codeOpen && curr.dsl?.authoring !== 'code')
+        return adoptBuilding(adopted);
+      adoptingRef.current = true;
+      notify('Fetching OSM…');
+      try {
+        const existingDsl = !empty && !starter ? codeSourceRef.current.trim() || curr.dsl?.source?.trim() : undefined;
+        const g = await (await import('./dsl/overpass')).adoptMapBuildingToDsl({
+          ...adopted,
+          projectId: curr.id,
+          ...(existingDsl ? { appendTo: { existingDsl, origin: curr.origin } } : {}),
+        });
+        if (!g?.compiled.ok) return adoptBuilding(adopted);
+        await applyCompiledProject(g.compiled.project, g.dsl, true);
+        setCodeOpen(true);
+        setThreeD(true);
+        setFloorId(null);
+        mapRef.current?.easeTo({ center: g.focusCenter, zoom: g.idealZoom, pitch: 52, duration: 500 });
+        notify(g.message);
+      } catch {
+        adoptBuilding(adopted);
+      } finally {
+        adoptingRef.current = false;
+      }
+    },
+    [adoptBuilding, applyCompiledProject, codeOpen, notify],
+  );
   const { alignment, setAlignment, startAlignment, previewAlignment, confirmAlignment, calibrate, displayProject } =
     useReferenceAlignment({
       project,
@@ -924,6 +985,7 @@ export function SitePlanner({
       undoPoint: () => setDraft(draft.slice(0, -1)),
       export: doExport,
       cancel: () => {
+        osmPickRef.current = false;
         setDraft([]);
         setTool('select');
         setPalette(false);
@@ -1297,7 +1359,7 @@ export function SitePlanner({
                 focusId={focusId}
                 alignment={alignment ? { image: alignment.imagePoints, map: alignment.mapPoints } : undefined}
                 onClick={mapClick}
-                onAdopt={adoptBuilding}
+                onAdopt={adopted => void handleAdoptFromMap(adopted)}
                 onHover={onHover}
                 onSelect={id => select(id)}
                 onVertexMove={vertexMove}
@@ -1497,10 +1559,13 @@ export function SitePlanner({
                 }}
                 diverged={codeDiverged}
                 onApplyProject={async (next, src, opts) => {
-                  await applyCompiledProject(next, src);
+                  await applyCompiledProject(next, src, true);
                   if (opts?.basemap) display.setBasemapMode(opts.basemap);
                 }}
                 onClose={() => setCodeOpen(false)}
+                canPickFromMap={hasFootprints && editing}
+                pickingFromMap={tool === 'adopt'}
+                onTogglePickFromMap={() => armMapPick(tool !== 'adopt')}
                 bridgeEnabled={bridgeEnabled}
                 bridgeStatus={bridgeStatus}
                 bridgeError={bridgeError}
@@ -1519,40 +1584,42 @@ export function SitePlanner({
               onEdit={editing ? change => commit(change) : undefined}
             />
           ) : navigating ? (
-            <NavigatePanel
-              project={project}
-              here={avatar ? { floorId: avatar.floorId, position: avatar.position } : null}
-              from={navFrom}
-              to={navTo}
-              route={route}
-              playing={playing}
-              activeStep={playStep}
-              editing={editing}
-              onFrom={setNavFrom}
-              onTo={setNavTo}
-              onSwap={() => {
-                setNavFrom(navTo);
-                setNavTo(navFrom);
-              }}
-              onClear={() => {
-                setNavFrom(null);
-                setNavTo(null);
-              }}
-              onPlay={() => {
-                setGraphView(false);
-                playStart.current = avatar;
-                playingRef.current = true;
-                setPlayStep(0);
-                setPlaying(true);
-              }}
-              onPause={stopPlaying}
-              onStep={delta => seekStep((playStep ?? (delta === 1 ? -1 : 1)) + delta)}
-              onSeek={seekStep}
-              onClose={() => {
-                stopPlaying();
-                setNavigating(false);
-              }}
-            />
+            <Suspense fallback={null}>
+              <NavigatePanel
+                project={project}
+                here={avatar ? { floorId: avatar.floorId, position: avatar.position } : null}
+                from={navFrom}
+                to={navTo}
+                route={route}
+                playing={playing}
+                activeStep={playStep}
+                editing={editing}
+                onFrom={setNavFrom}
+                onTo={setNavTo}
+                onSwap={() => {
+                  setNavFrom(navTo);
+                  setNavTo(navFrom);
+                }}
+                onClear={() => {
+                  setNavFrom(null);
+                  setNavTo(null);
+                }}
+                onPlay={() => {
+                  setGraphView(false);
+                  playStart.current = avatar;
+                  playingRef.current = true;
+                  setPlayStep(0);
+                  setPlaying(true);
+                }}
+                onPause={stopPlaying}
+                onStep={delta => seekStep((playStep ?? (delta === 1 ? -1 : 1)) + delta)}
+                onSeek={seekStep}
+                onClose={() => {
+                  stopPlaying();
+                  setNavigating(false);
+                }}
+              />
+            </Suspense>
           ) : inspectorOpen ? (
             <Inspector
               onEdit={editing ? change => commit(change) : undefined}

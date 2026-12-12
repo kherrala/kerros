@@ -114,6 +114,8 @@ async function savedProject(page: Page): Promise<ProjectDocument> {
   // debounce so "All changes saved" can never be the PREVIOUS save observed too early.
   await page.waitForTimeout(600);
   await expect(page.locator('.save-status')).toContainText('All changes saved');
+  // The style can paint before MapLibre's load event publishes the first view link.
+  await expect(page).toHaveURL(/#p=[^&]+/, { timeout: 30_000 });
   return page.evaluate(
     () =>
       new Promise<ProjectDocument>((resolve, reject) => {
@@ -141,37 +143,43 @@ async function savedProject(page: Page): Promise<ProjectDocument> {
   );
 }
 
-test('both populated sites render, switch floors, and open 3D without runtime errors', async ({ page }, testInfo) => {
-  // Headless Chromium renders WebGL through SwiftShader unless a spec asks for the GPU, and a buried
-  // basement of a few thousand objects takes most of a minute to paint in software. Asking for the
-  // GPU suite-wide is worse: sixteen specs sharing one browser exhaust its WebGL contexts and the
-  // later ones stop rendering entirely. So this one view gets the time it needs instead.
-  test.setTimeout(120_000);
-  const errors: string[] = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/app.html');
-  await page.getByRole('button', { name: /Stockmann Helsinki.*Open/ }).click();
-  await ready(page);
-  // The document names its own opening floor (initialFloorId), so the demo lands on the offices
-  // rather than the street — a 17-storey building should not open buried under its ground floor.
-  const activeFloor = page.getByRole('button', { name: 'Active floor' });
-  await expect(activeFloor).toHaveAttribute('data-value', 'floor-08');
-  await expect(activeFloor).toContainText('Offices');
-  expect((await savedProject(page)).floors.length).toBeGreaterThanOrEqual(8);
-  await page.screenshot({ path: testInfo.outputPath('campus-2d.png') });
-  await page.getByRole('button', { name: '3D', exact: true }).click();
-  await expect(page.locator('.map-wrap')).toHaveClass(/perspective/);
-  await page.getByRole('button', { name: 'Cutaway', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'All floors', exact: true })).toBeVisible();
-  await page.waitForTimeout(800); // Wait for the intentional camera/building entrance animation.
-  await page.screenshot({ path: testInfo.outputPath('campus-stack.png') });
-  await page.getByRole('button', { name: 'All floors', exact: true }).click();
-  await pickFloor(page, 'Herkku food market');
-  await page.waitForTimeout(800);
-  await page.screenshot({ path: testInfo.outputPath('basement.png') });
-  await page.getByRole('button', { name: 'All spaces', exact: true }).click();
-  expect(errors).toEqual([]);
+// Use the same hardware-backed WebGL path as the renderer specs for the full
+// Stockmann model. Leave isolated editor fixtures on the default browser.
+const stockmannTest = test.extend({
+  launchOptions:
+    process.platform === 'darwin' ? { args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] } : {},
 });
+
+stockmannTest(
+  'both populated sites render, switch floors, and open 3D without runtime errors',
+  async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('/app.html');
+    await page.getByRole('button', { name: /Stockmann Helsinki.*Open/ }).click();
+    await ready(page);
+    // The document names its own opening floor (initialFloorId), so the demo lands on the offices
+    // rather than the street — a 17-storey building should not open buried under its ground floor.
+    const activeFloor = page.getByRole('button', { name: 'Active floor' });
+    await expect(activeFloor).toHaveAttribute('data-value', 'floor-08');
+    await expect(activeFloor).toContainText('Heritage offices');
+    expect((await savedProject(page)).floors.length).toBeGreaterThanOrEqual(8);
+    await page.screenshot({ path: testInfo.outputPath('campus-2d.png') });
+    await page.getByRole('button', { name: '3D', exact: true }).click();
+    await expect(page.locator('.map-wrap')).toHaveClass(/perspective/);
+    await page.getByRole('button', { name: 'Cutaway', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'All floors', exact: true })).toBeVisible();
+    await page.waitForTimeout(800); // Wait for the intentional camera/building entrance animation.
+    await page.screenshot({ path: testInfo.outputPath('campus-stack.png') });
+    await page.getByRole('button', { name: 'All floors', exact: true }).click();
+    await pickFloor(page, 'Food Market Herkku');
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: testInfo.outputPath('basement.png') });
+    await page.getByRole('button', { name: 'All spaces', exact: true }).click();
+    expect(errors).toEqual([]);
+  },
+);
 
 test('import, align, trace, attach, save, export and reopen a complete site', async ({ page }, testInfo) => {
   const errors: string[] = [];
@@ -583,10 +591,10 @@ test('the scoped reset does not flatten padded buttons', async ({ page }) => {
 
 // The structure panel is the only view of the parts of the model that have no shape — a zone
 // spanning eleven floors cannot be checked by looking at the plan.
-test('the structure panel browses zones, their spaces and the doors that bound them', async ({ page }) => {
+stockmannTest('the structure panel browses zones, their spaces and the doors that bound them', async ({ page }) => {
   await page.goto('/app.html');
   await page
-    .getByRole('button', { name: /Stockmann/ })
+    .getByRole('button', { name: /Stockmann Helsinki.*Open/ })
     .first()
     .click();
   await ready(page);
@@ -660,14 +668,14 @@ test('zones can be authored from the structure panel, and undone', async ({ page
 // Deleting an object that the ontology references used to produce an invalid document, so commit
 // refused the whole change and the object stayed on the plan with no error shown — the worst way
 // for a bug to present. The demo ships portals and zones, so this exercises the real cascade.
-test('deleting a door that a portal points at actually deletes it', async ({ page }) => {
+stockmannTest('deleting a door that a portal points at actually deletes it', async ({ page }) => {
   await page.goto('/app.html');
   await page
-    .getByRole('button', { name: /Stockmann/ })
+    .getByRole('button', { name: /Stockmann Helsinki.*Open/ })
     .first()
     .click();
   await ready(page);
-  await pickFloor(page, /Offices · marketing/);
+  await pickFloor(page, /Heritage offices & design studio/);
 
   const before = await savedProject(page);
   // A door whose name is unique in the document: core doors repeat their name on every floor they

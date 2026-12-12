@@ -132,11 +132,23 @@ function inside(p: Point, ring: Ring): boolean {
  *  a wall at an angle leaves the along-wall component of the move untouched and cancels only the
  *  component that would have gone through it. Two passes settle inside corners, where pushing out of
  *  one wall can push you into its neighbour. */
-export function unstick(p: Point, walls: Ring[], r = BODY): Point {
+export function unstick(p: Point, walls: Ring[], r = BODY, bounds?: Float64Array): Point {
   let out = p;
   for (let pass = 0; pass < 2; pass++) {
     let moved = false;
-    for (const ring of walls) {
+    for (let j = 0; j < walls.length; j++) {
+      // Check the corrected position each time, so sliding along one wall can still
+      // bring its neighbor into play on the same pass.
+      const k = j * 4;
+      if (
+        bounds &&
+        (out[0] + r < bounds[k] ||
+          out[1] + r < bounds[k + 1] ||
+          out[0] - r > bounds[k + 2] ||
+          out[1] - r > bounds[k + 3])
+      )
+        continue;
+      const ring = walls[j];
       let near: Point | null = null,
         nearD = Infinity;
       for (let i = 0; i < ring.length; i++) {
@@ -349,6 +361,7 @@ export const KEYS: Record<string, string> = {
 export class WalkController {
   private map?: GLMap;
   private origin: Origin = [0, 0];
+  private wallBounds?: Float64Array;
   private terrain: WalkTerrain = { walls: [], eye: EYE };
   private keys = new Set<string>();
   private frame = 0;
@@ -444,6 +457,21 @@ export class WalkController {
 
   /** The floor under the walker changed, or its walls were edited. */
   setTerrain(terrain: WalkTerrain) {
+    if (this.terrain.walls !== terrain.walls) {
+      const bounds = new Float64Array(terrain.walls.length * 4);
+      terrain.walls.forEach((ring, i) => {
+        const k = i * 4;
+        bounds[k] = bounds[k + 1] = Infinity;
+        bounds[k + 2] = bounds[k + 3] = -Infinity;
+        for (const [x, y] of ring) {
+          bounds[k] = Math.min(bounds[k], x);
+          bounds[k + 1] = Math.min(bounds[k + 1], y);
+          bounds[k + 2] = Math.max(bounds[k + 2], x);
+          bounds[k + 3] = Math.max(bounds[k + 3], y);
+        }
+      });
+      this.wallBounds = bounds;
+    }
     this.terrain = terrain;
     this.stairs.sync(terrain.floorId ?? null, terrain.elevation ?? 0);
     this.stairs.refresh(terrain.stairs ?? [], this.position);
@@ -663,6 +691,8 @@ export class WalkController {
       const next = unstick(
         [this.position[0] + delta[0] / steps, this.position[1] + delta[1] / steps],
         this.terrain.walls,
+        BODY,
+        this.wallBounds,
       );
       this.position = this.stairs.step(
         this.position,
@@ -710,7 +740,7 @@ export class WalkController {
       if (this.followOptions?.physical) {
         const next = this.stairs.step(
           this.position,
-          unstick(step.at, this.terrain.walls),
+          unstick(step.at, this.terrain.walls, BODY, this.wallBounds),
           this.terrain.stairs ?? [],
           this.terrain.floorId ?? null,
           this.terrain.elevation ?? 0,

@@ -70,6 +70,9 @@ export interface WallPiece {
   floorId: string | null;
   material?: MaterialKind;
 }
+/** Sill height above floor base: grand shopfront display windows sit low; standard windows at 0.85 m. */
+export const windowSill = (o: { height: number }) => (o.height >= 3.8 ? 0.52 : 0.85);
+
 export function wallPieces(project: ProjectDocument, floorId: string | null, stack = false): WallPiece[] {
   const pieces: WallPiece[] = [];
   const junctions = new Map(project.junctions.map(j => [j.id, j.position]));
@@ -115,8 +118,9 @@ export function wallPieces(project: ProjectDocument, floorId: string | null, sta
         end = Math.min(length, (opening.offset ?? 0) + opening.width / 2);
       piece(cursor, start, 0, barrier.height);
       if (opening.kind === 'window') {
-        piece(start, end, 0, 0.85);
-        piece(start, end, Math.min(0.85 + opening.height, barrier.height), barrier.height);
+        const sill = windowSill(opening);
+        piece(start, end, 0, sill);
+        piece(start, end, Math.min(sill + opening.height, barrier.height), barrier.height);
       } else piece(start, end, Math.min(opening.height, barrier.height), barrier.height);
       cursor = end;
     }

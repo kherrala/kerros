@@ -42,6 +42,10 @@ This starts the applications, documentation and import backend with source watch
 | Viewer | <http://127.0.0.1:5173/viewer.html> |
 | Documentation | <http://127.0.0.1:5173/guide/> |
 
+For a multi-building walkthrough, open **Central Helsinki · Multi-Building DSL** and select **Walk**.
+The [DSL guide](docs/guide/dsl.md#walk-between-buildings) shows how to move between the square
+and station and how to author a smaller site.
+
 Editing and the bundled Stockmann, Silo and Backrooms examples work without API keys. The reference
 applications save projects and drawing assets in IndexedDB. Optional services are configured separately:
 
@@ -175,6 +179,7 @@ Run these commands from the repository root after `npm ci`:
 | `npm run test:geometry` | Run deterministic geometry regressions and randomized authoring sequences |
 | `npm run render:stockmann` | Render all sample floors as SVG/PNG plans, an atlas and portable JSON |
 | `npm run test:stockmann` | Exercise editor mutations against the full Stockmann campus |
+| `npm run test:e2e -- tests/central-walk.spec.ts` | Profile the Helsinki walk and check exterior geometry reuse across floors |
 | `make e2e` | Run browser tests; install Chromium with `npx playwright install chromium` first |
 | `make test-raster` | Run native OpenCV/OCR fixtures in an isolated Docker container |
 | `make budget` | Measure package import sizes and check bundle boundaries |
@@ -182,6 +187,12 @@ Run these commands from the repository root after `npm ci`:
 | `make site` | Build the applications and documentation |
 
 Ordinary tests use mocked AI providers and do not spend LLM tokens. Native analysis tests are opt-in.
+The Helsinki browser test uses a plain background to isolate the 3D model from network and tile
+costs. Its `walk-profile.json` in the Playwright output directory records the scene update time
+when entering Walk and the renderer counters at 24 headings around the square. Compare draw calls
+and triangle counts at the same viewport and field of view. The entry time excludes shader
+compilation and presentation of the first frame.
+
 For model or mutation changes, regenerate the tool definitions with `npm run generate:ai-tools`.
 The geometry suite reports failing seeds; use `GEOMETRY_FUZZ_SEED=12 npm run test:geometry` to replay one,
 or `GEOMETRY_FUZZ_CASES=1000 npm run test:geometry` for a longer run.

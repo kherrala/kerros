@@ -20,7 +20,7 @@ import {
 } from './geometry';
 import { navEdges, navNodes } from './navigation';
 import { EXTERIOR_PRESETS } from './materials';
-import { AMBIENCE_PRESETS, OBJECT_KINDS, isArea, isOpening, isSpace } from './types';
+import { AMBIENCE_PRESETS, OBJECT_KINDS, ROOF_MATERIALS, ROOF_SHAPES, isArea, isOpening, isSpace } from './types';
 import type { Ambience, Point, ProjectDocument, Ring, SiteObject } from './types';
 import { MIN_FACE_AREA, MIN_SPACE_AREA } from './precision';
 
@@ -297,6 +297,34 @@ export function validateProject(value: unknown): ProjectDocument {
   }
   if (p.buildings.some(b => b.exteriorPreset !== undefined && !Object.hasOwn(EXTERIOR_PRESETS, b.exteriorPreset)))
     fail('unknown exterior preset.');
+  for (const b of p.buildings) {
+    if (b.roof) {
+      for (const s of b.roof.sections) {
+        if (s.shape !== undefined && !(ROOF_SHAPES as readonly string[]).includes(s.shape))
+          fail('unknown roof section shape.');
+        if (s.material !== undefined && !(ROOF_MATERIALS as readonly string[]).includes(s.material))
+          fail('unknown roof section material.');
+      }
+    }
+    if (b.parts !== undefined) {
+      if (
+        !Array.isArray(b.parts) ||
+        b.parts.some(
+          pt =>
+            !object(pt) ||
+            !string(pt.id) ||
+            !string(pt.name) ||
+            !Array.isArray(pt.footprint) ||
+            pt.footprint.length < 3 ||
+            pt.footprint.some(c => !point(c)) ||
+            !finite(pt.base) ||
+            !finite(pt.height) ||
+            pt.height <= 0,
+        )
+      )
+        fail('invalid building part.');
+    }
+  }
   for (const e of [...p.junctions, ...p.barriers, ...p.objects, ...p.drawings])
     if (e.floorId !== null && !floorIds.has(e.floorId)) fail('unknown floor reference.');
   if (p.junctions.some(j => !point(j.position))) fail('invalid junction coordinates.');
@@ -368,8 +396,11 @@ export function validateProject(value: unknown): ProjectDocument {
     }
     if (o.doorHinge !== undefined || o.doorSwing !== undefined || o.doorType !== undefined) {
       if (o.kind !== 'door') fail('only doors carry mechanism, hinge and swing settings.');
-      if (o.doorType !== undefined && !['hinged', 'sliding', 'double'].includes(o.doorType))
-        fail('door type must be hinged, sliding or double.');
+      if (
+        o.doorType !== undefined &&
+        !['hinged', 'sliding', 'double', 'storefront', 'revolving', 'arch', 'vestibule'].includes(o.doorType)
+      )
+        fail('door type must be hinged, sliding, double, storefront, revolving, arch or vestibule.');
       if (o.doorHinge !== undefined && !['left', 'right'].includes(o.doorHinge))
         fail('door hinge must be left or right.');
       if (o.doorSwing !== undefined && o.doorSwing !== 1 && o.doorSwing !== -1) fail('door swing must be 1 or -1.');
